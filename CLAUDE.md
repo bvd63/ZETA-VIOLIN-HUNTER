@@ -3,6 +3,14 @@
 > Single source of truth for every AI coding session on this repo.
 > Read this file BEFORE writing any code.
 
+## November 30 — second-hand discovery
+
+Mercatino Musicale adds a public search for used violins and violas in Italy. Its site can display hundreds of recommendations after an explicit zero-result message. Only primary result cards and forward pagination belong to the search. Resolve the instrument on the public www host and bind its contact, identity and status to the item ID.
+
+Mercari JP records an outcome for each original keyword. Reverb seller-origin filtering uses the listing location or shop address. Shipping rates describe destinations. Jazz/JV model evidence in a primary description can raise verification priority independently of the model year.
+
+The optional dedicated IMAP inbox supplies individual public marketplace links to primary verification, owner feedback, delivery and reminders. Private status records first observed mail and collector times and actual Telegram acceptance where available. See [second-hand discovery and setup](docs/secondhand-discovery.md).
+
 ---
 
 ## November16 — five-point runtime182 and final SOLD/ENDED correction

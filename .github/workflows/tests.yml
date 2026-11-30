@@ -58,3 +58,7 @@ jobs:
       - run: python -m tests.test_apify_compare
       - run: python -m tests.test_facebook_unknown
       - run: python -m tests.test_search_milestone
+      - run: python -m tests.test_mercatino
+      - run: python -m tests.test_secondhand_regressions
+      - run: python -m tests.test_native_mail
+      - run: python -m tests.test_native_mail_workflow

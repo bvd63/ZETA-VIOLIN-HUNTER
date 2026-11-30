@@ -197,25 +197,27 @@ class ReverbScraper(BaseScraper):
     def _ships_to_ro(item: dict):
         """True/False from Reverb shipping regions (XX = worldwide, EUR_EU = EU,
         RO = Romania); None when the listing has no rate table."""
-        rates = (item.get("shipping") or {}).get("rates") or []
-        if not rates:
+        shipping = item.get("shipping")
+        rates = shipping.get("rates") if isinstance(shipping, dict) else None
+        if not isinstance(rates, list):
             return None
-        codes = {str((r or {}).get("region_code", "")).upper() for r in rates}
+        codes = {r["region_code"].strip().upper() for r in rates if isinstance(r, dict)
+                 and isinstance(r.get("region_code"), str) and r["region_code"].strip()}
+        if not codes:
+            return None
         return bool(codes & {"XX", "EUR_EU", "EU", "RO", "EUROPE"})
 
     @staticmethod
     def _location(item: dict) -> str:
-        """The listings API no longer returns a shop address. Derive the seller
-        region from the first shipping rate (e.g. US_CON → US, GB → GB,
-        XX → Worldwide); fall back to the shop address if present."""
-        address = (item.get("shop") or {}).get("address") or {}
-        parts = [address.get("locality", ""), address.get("region", ""), address.get("country_code", "")]
-        joined = ", ".join(p for p in parts if p)
-        if joined:
-            return joined
-        rates = (item.get("shipping") or {}).get("rates") or []
-        for rate in rates:
-            code = str((rate or {}).get("region_code", "")).upper()
-            if code:
-                return "Worldwide" if code == "XX" else code.split("_")[0]
+        """Use only the listing location or seller address for origin filtering."""
+        shop = item.get("shop")
+        for address in (item.get("location"), shop.get("address") if isinstance(shop, dict) else None):
+            if isinstance(address, str) and address.strip():
+                return address.strip()
+            if isinstance(address, dict):
+                parts = (address.get("locality") or address.get("city"), address.get("region"),
+                         address.get("country_code") or address.get("country"))
+                location = ", ".join(part.strip() for part in parts if isinstance(part, str) and part.strip())
+                if location:
+                    return location
         return "Unknown"

@@ -62,6 +62,24 @@ class ReverbTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result[0]['description'],'Used Zeta violin with original case')
         self.assertEqual(result[0]['model'],'JV5');self.assertEqual(scraper.health_error(),'')
 
+    async def test_shipping_destination_does_not_exclude_foreign_or_unknown_seller(self):
+        scraper = ReverbScraper()
+        scraper.reset_health()
+        scraper.incremental = True
+        ro_rates = {"rates": [{"region_code": "RO"}]}
+        us_rates = {"rates": [{"region_code": "US_CON"}]}
+        rows = [listing("101", shipping=ro_rates),
+                listing("102", location={"city": "Lyon", "country_code": "FR"}, shipping=ro_rates),
+                listing("103", shop={"address": {"country_code": "RO"}}, shipping=us_rates),
+                listing("104", shipping={"rates": [None, {}]})]
+        def handler(request):
+            return httpx.Response(200, json={"listings": rows})
+        with patch.object(Config, "EXCLUDED_COUNTRY_CODES", ["RO"]), patch.object(
+                scraper, "make_client", side_effect=lambda **kw: self.client(scraper, handler)):
+            result = await scraper.search()
+        self.assertEqual([(row["location"], row["ships_to_ro"]) for row in result],
+                         [("Unknown", True), ("Lyon, FR", True), ("Unknown", None)])
+
     async def test_missing_state_is_retained_unknown_and_sold_withheld(self):
         scraper=ReverbScraper();scraper.reset_health()
         async def handler(req):

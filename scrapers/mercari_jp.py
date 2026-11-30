@@ -1,16 +1,12 @@
-"""
-Mercari Japan scraper — uses mercapi library (async API wrapper).
-Mercari JP is Japan's #1 C2C marketplace. Many vintage Zeta violins
-end up in Japan due to the strong collector market.
+"""Mercari Japan first-page discovery through the existing mercapi wrapper."""
 
-Library: pip install mercapi (already in requirements.txt)
-"""
+import asyncio
+import logging
+from urllib.parse import quote
 
 from keywords import market_queries
-
-import logging
-from scrapers.base import BaseScraper
 from native_candidates import card_hints
+from scrapers.base import BaseScraper
 
 log = logging.getLogger(__name__)
 
@@ -18,89 +14,154 @@ log = logging.getLogger(__name__)
 class MercariJPScraper(BaseScraper):
     name = "Mercari JP"
 
-    async def search(self) -> list:
-        results = []
-        seen_ids = set()
+    def _candidate(self, item, item_id: str, keyword: str) -> dict | None:
+        name = getattr(item, "name", None)
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("missing item name")
+        hints = card_hints(name, "", keyword)
+        if hints is None or self._is_excluded(name):
+            return None
 
+        # Mercari uses 9999999 for listings inviting offers. Old wrappers
+        # may omit the flag, so the ambiguous sentinel stays unpriced.
+        no_price = getattr(item, "is_no_price", None)
+        amount = getattr(item, "real_price", getattr(item, "price", None))
+        yen = str(amount or "").strip()
+        if no_price is True or (yen == "9999999" and no_price is not False):
+            yen = ""
+        price = f"{yen} JPY" if yen.isdecimal() and yen != "0" else "See listing"
+        if not self._price_in_range(price) or not self._year_in_range(name):
+            return None
+
+        # Mercari's condition IDs are seller-declared. Grade 2 ("like new")
+        # explicitly permits use. Missing/other grades carry no condition.
+        grade = str(getattr(item, "item_condition_id", "") or "")
+        condition = ""
+        if grade == "1":
+            condition = "New"
+        elif grade in {"2", "3", "4", "5", "6"}:
+            condition = "Used"
+
+        # C2C items have numeric m-prefixed IDs. Shops products use opaque IDs.
+        section = "item" if item_id.startswith("m") and item_id[1:].isdigit() else "shops/product"
+        thumbnails = getattr(item, "thumbnails", None) or []
+        created = getattr(item, "created", None)
+        return {
+            "id": self._make_id("mercari_jp", item_id),
+            "platform": self.name,
+            "title": name,
+            "price": price,
+            "condition": condition,
+            "location": "Japan",
+            "url": f"https://jp.mercari.com/{section}/{quote(item_id, safe='')}",
+            "description": "",
+            "date_posted": created.strftime("%Y-%m-%d") if hasattr(created, "strftime") else "",
+            "image_url": str(thumbnails[0]) if thumbnails else "",
+            "relevance_score": self._relevance_score(name),
+            **hints,
+        }
+
+    async def search(self) -> list:
+        self.reset_health()
+        self.fetched = 0
+        queries = market_queries("ja", broad=True, limit=8)
+        coverage = self.coverage_stats = {
+            "region": "JP", "scope": "first_page_per_query", "planned": len(queries),
+            "queries": [], "valid": 0, "empty": 0, "further_pages_reported": 0,
+            "failed": 0, "partial": 0, "invalid_cards": 0, "plan_status": "unavailable",
+        }
         try:
             from mercapi import Mercapi
-        except ImportError:
-            log.warning("mercapi not installed — skipping Mercari JP")
-            self.skipped = True
+            client = Mercapi()
+        except Exception as exc:
+            reason = f"Mercari JP initialization: {type(exc).__name__}"
+            self.content_failures.append(reason)
+            log.warning(reason)
             return []
 
-        try:
-            m = Mercapi()
-            for kw in market_queries("ja", broad=True, limit=8):
+        results, closed_ids = {}, set()
+        for keyword in queries:
+            self.record_discovery_query(f"{keyword!r} country=JP page=1")
+            self.requests_attempted += 1
+            observation = {"keyword": keyword, "status": "attempted"}
+            coverage["queries"].append(observation)
+            try:
+                page = await client.search(keyword)
+                items = getattr(page, "items", None)
+                if not isinstance(items, list):
+                    raise ValueError("invalid result list")
+                meta = getattr(page, "meta", None)
+                total = getattr(meta, "num_found", None)
+                if type(total) is int:
+                    observation["reported_total"] = total
+                    if total > 0 and not items:
+                        raise ValueError("missing first page")
+                if getattr(meta, "next_page_token", None):
+                    coverage["further_pages_reported"] += 1
+                    observation["has_next_page"] = True
+            except asyncio.CancelledError:
+                observation["status"] = "cancelled"
+                # The orchestrator owns cancellation. Keep earlier candidates
+                # available to the existing primary-page verification worker.
+                if results:
+                    from discovery_queue import DiscoveryQueue
+                    with DiscoveryQueue("search:" + self.name) as queue:
+                        queue.put([{**item, "source": "search", "_direct_item_candidate": True}
+                                   for item in results.values()])
+                log.warning("Mercari JP cancelled at %r; retained %d candidates", keyword, len(results))
+                raise
+            except Exception as exc:
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                reason = f"HTTP {status}" if isinstance(status, int) else type(exc).__name__
+                coverage["failed"] += 1
+                observation.update(status="failed", error=reason)
+                self.failures.append(f"Mercari JP query: {reason}")
+                log.warning("Mercari JP %r failed: %s", keyword, reason)
+                continue
+
+            self.requests_ok += 1
+            self.fetched += len(items)
+            invalid = 0
+            for item in items:
                 try:
-                    search_results = await m.search(kw)
-                    if not search_results or not search_results.items:
+                    item_id = getattr(item, "id_", None) or getattr(item, "id", None) or getattr(item, "item_id", None)
+                    if type(item_id) is int:
+                        item_id = str(item_id)
+                    if not isinstance(item_id, str) or not item_id.strip() or item_id in (".", ".."):
+                        raise ValueError("missing or invalid item ID")
+                    status = str(getattr(item, "status", "") or "").lower().removeprefix("item_status_")
+                    if status in {"sold", "soldout", "sold_out", "trading"}:
+                        closed_ids.add(item_id)
+                        results.pop(item_id, None)
                         continue
-                    self.fetched += len(search_results.items)
+                    if item_id in closed_ids:
+                        continue
+                    candidate = self._candidate(item, item_id, keyword)
+                except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError):
+                    invalid += 1
+                    continue
+                if candidate:
+                    results.setdefault(item_id, candidate)
 
-                    for item in search_results.items:
-                        # mercapi exposes the id as `id_` (it avoids shadowing the builtin)
-                        item_id = str(
-                            getattr(item, "id_", None) or getattr(item, "id", None)
-                            or getattr(item, "item_id", None) or ""
-                        )
-                        if not item_id:
-                            log.debug(f"Mercari JP: item without id — attrs: {dir(item)[:20]}")
-                            continue
+            observation["rows"] = len(items)
+            if invalid:
+                coverage["invalid_cards"] += invalid
+                outcome = "failed" if invalid == len(items) else "partial"
+                coverage[outcome] += 1
+                observation.update(status=outcome, invalid_cards=invalid)
+                self.content_failures.append("Mercari JP invalid card schema")
+            else:
+                coverage["valid"] += 1
+                coverage["empty"] += int(not items)
+                observation["status"] = "rows" if items else "empty"
+            log.info("Mercari JP %r: %s, raw=%d, invalid=%d", keyword, observation["status"], len(items), invalid)
 
-                        # Status looks like "ITEM_STATUS_SOLD_OUT" / "ITEM_STATUS_TRADING"
-                        status = str(getattr(item, "status", "") or "").lower()
-                        if "sold" in status or "trading" in status:
-                            continue
-
-                        name = getattr(item, "name", "") or ""
-                        hints = card_hints(name, "", kw)
-                        if hints is None:
-                            continue
-
-                        unique_id = self._make_id("mercari_jp", item_id)
-                        if unique_id in seen_ids:
-                            continue
-                        seen_ids.add(unique_id)
-
-                        price_val = getattr(item, "price", 0) or 0
-                        price = f"{price_val} JPY"
-                        thumbnails = getattr(item, "thumbnails", None) or []
-                        image_url = str(thumbnails[0]) if thumbnails else ""
-
-                        if self._is_excluded(name):
-                            continue
-                        if not self._price_in_range(price):
-                            continue
-                        if not self._year_in_range(name):
-                            continue
-
-                        # C2C items have ids like "m12345678901"; Mercari Shops
-                        # products have opaque ids and live under /shops/product/.
-                        if item_id.startswith("m") and item_id[1:].isdigit():
-                            url = f"https://jp.mercari.com/item/{item_id}"
-                        else:
-                            url = f"https://jp.mercari.com/shops/product/{item_id}"
-                        created = getattr(item, "created", None)
-                        date_posted = created.strftime("%Y-%m-%d") if hasattr(created, "strftime") else ""
-
-                        results.append({
-                            "id": unique_id,
-                            "platform": "Mercari JP",
-                            "title": name,
-                            "price": price,
-                            "location": "Japan",
-                            "url": url,
-                            "description": "",
-                            "date_posted": date_posted,
-                            "image_url": image_url,
-                            "relevance_score": self._relevance_score(name),
-                            **hints,
-                        })
-                except Exception as e:
-                    log.warning(f"Mercari JP '{kw}' error: {e}")
-        except Exception as e:
-            log.error(f"Mercari JP error: {e}")
-
-        log.info(f"Mercari JP: {len(results)} listings found")
-        return results
+        coverage["distinct_closed_ids"] = len(closed_ids)
+        if coverage["valid"] == len(queries) and queries:
+            coverage["plan_status"] = "complete"
+        elif coverage["valid"] or coverage["partial"]:
+            coverage["plan_status"] = "partial"
+        log.info("Mercari JP %s: %d/%d valid queries, %d empty, %d raw, %d candidates",
+                 coverage["plan_status"], coverage["valid"], len(queries), coverage["empty"],
+                 self.fetched, len(results))
+        return list(results.values())

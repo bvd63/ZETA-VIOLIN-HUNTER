@@ -79,11 +79,16 @@ class PrimaryTests(unittest.IsolatedAsyncioTestCase):
 
     def test_actual_us_uk_violin_viola_and_not_found_controls(self):
         fixture = json.loads((Path(__file__).parent/'fixtures/ebay_primary_controls_20261116.json').read_text())
+        captured = datetime(2026, 11, 16, 12, tzinfo=timezone.utc).timestamp()
         for row in fixture['calls']:
             t = {'id': row['params']['legacy_item_id'], 'variation': '0', 'market': row['marketplace']}
-            parsed = api.parse_response(httpx.Response(row['http'], json=row['data'] if row['http'] == 200 else {'errors': row['errors']}), t)
+            response = httpx.Response(row['http'], json=row['data'] if row['http'] == 200 else {'errors': row['errors']})
+            parsed = api.parse_response(response, t, now=captured)
             self.assertEqual(parsed['state'], 'held' if row['http'] == 404 else 'live')
             if row['http'] == 200:
+                if row['data'].get('itemEndDate'):
+                    end = datetime.fromisoformat(row['data']['itemEndDate'].replace('Z', '+00:00')).timestamp()
+                    self.assertEqual(api.parse_response(response, t, now=end + 1)['state'], 'held')
                 self.assertEqual(parsed['listing']['price'], '1135.16 GBP' if t['market'] == 'EBAY_GB' else row['data']['price']['value'].removesuffix('.00') + ' USD')
                 reason = classify({**parsed['listing'], 'url': row['data']['itemWebUrl']})
                 self.assertEqual(bool(reason), row['data']['title'] == 'Zeta Jazz Viola')

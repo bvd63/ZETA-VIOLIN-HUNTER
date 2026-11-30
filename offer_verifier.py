@@ -389,6 +389,17 @@ def primary_closed_reason(soup, host: str, url: str = '') -> str:
 
 def inspect_page(listing: dict, text: str, status: int, final_url: str, *, checked_at=None) -> tuple:
     """(state, reason). live/dead/non_sale/unknown; enrich only listing content."""
+    from collection_pages import known_collection_url, mercatino_item_id
+    original_mercatino = mercatino_item_id(listing.get('url', ''))
+    if original_mercatino:
+        listing['_query_identity_unverified'] = True
+        if original_mercatino != mercatino_item_id(final_url):
+            return 'unknown', 'Mercatino: redirecționare către alt anunț'
+    if listing.get('_native_mail'):
+        from native_mail import item_key
+        target = item_key(listing.get('url', ''))
+        if not target or item_key(final_url) != target:
+            return 'unknown', 'Alertă nativă: pagina nu corespunde anunțului original'
     original_offerup = _offerup_item_id(listing.get('url', ''))
     if original_offerup and _offerup_item_id(final_url) != original_offerup:
         return 'unknown', 'OfferUp: redirecționare către alt anunț; necesită reverificare'
@@ -402,7 +413,10 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
     original_gumtree = gumtree_id(listing.get('url', ''))
     if original_gumtree and gumtree_id(final_url) != original_gumtree:
         return 'unknown', 'Gumtree: redirecționare către alt anunț; necesită reverificare'
-    reason = looks_dead(status, listing["url"], final_url, text)
+    # Mercatino includes unrelated, sometimes expired ads in its recommendations.
+    # Its actual item and empty-results banners are interpreted in their own DOM below.
+    reason = looks_dead(status, listing["url"], final_url,
+                        '' if original_mercatino or known_collection_url(final_url) or listing.get('_native_mail') else text)
     if reason:
         return "dead", reason
     if status >= 400:
@@ -419,13 +433,34 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
                        'facebook – log in or sign up', 'facebook - log in or sign up', 'log in to facebook')
             or soup.select_one('[class*="gv-Skeleton"], #challenge-running, #cf-challenge-running')):
         return 'unknown', 'pagină de acces / autentificare; oferta nu poate fi verificată'
+    if listing.get('_native_mail'):
+        from native_mail_primary import prepare_page
+        native_status = prepare_page(soup, final_url)
+        if native_status:
+            if native_status[0] == 'held':
+                listing['_availability_conflict'] = native_status[1]
+                return 'unknown', native_status[1]
+            return native_status
     item_page = is_item_url(final_url) or bool(listing.get('_direct_item_candidate'))
     from collection_pages import collection_leads
-    leads = collection_leads(soup, final_url, item_page)
+    next_pages = []
+    try:
+        leads = collection_leads(soup, final_url, item_page, next_pages=next_pages)
+    except ValueError as exc:
+        if known_collection_url(final_url):
+            return 'unknown', str(exc)
+        raise
     if leads is not None:
         listing['_collection_leads'] = leads
+        if next_pages:
+            listing['_collection_pages'] = next_pages
         return 'collection', 'pagină de rezultate; ofertele individuale necesită verificare'
     host = (urlsplit(final_url).hostname or "").lower()
+    if original_mercatino:
+        from scrapers.mercatino import inspect_item
+        item_state = inspect_item(soup, listing, original_mercatino, checked_at)
+        if item_state is not None:
+            return item_state
     closed = primary_closed_reason(soup, host, final_url)
     if closed:
         return 'dead', closed
@@ -525,6 +560,8 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
                 if availability in ('instock','limitedavailability','preorder') and type(checked_at) in (int,float):
                     listing['_primary_available_at']=checked_at
                 return "live", "instrument cu ofertă structurată"
+    if original_mercatino and not (primary_products and main.name == 'main'):
+        return 'unknown', 'Mercatino: lipsesc detaliile primare ale anunțului'
     if editorial:
         return "non_sale", "articol / recenzie, fără ofertă proprie"
     for tag in main.find_all(["script", "style", "nav", "footer"]):
@@ -610,6 +647,12 @@ async def _verify_offer(listing: dict, client) -> tuple:
     listing.pop('_primary_available_at',None)
     checked_started=time.time()
     url = listing.get("url", "")
+    from collection_pages import mercatino_item_id, mercatino_public_url
+    if urlsplit(url).hostname == 'mercatinomusicale.com':
+        url = listing['url'] = mercatino_public_url(url)
+    original_mercatino = mercatino_item_id(url)
+    if original_mercatino:
+        listing['_query_identity_unverified'] = True
     if (urlsplit(url).hostname or '').lower() == 'auctions.gardinerhoulgate.co.uk':
         from database import canonical_url
         url = listing['url'] = canonical_url(url)
@@ -781,6 +824,12 @@ async def _verify_offer(listing: dict, client) -> tuple:
     try:
         current = url
         for _ in range(5):
+            if original_mercatino and mercatino_item_id(current) != original_mercatino:
+                return 'unknown', 'Mercatino: redirecționare către alt anunț'
+            if listing.get('_native_mail'):
+                from native_mail import item_key
+                if not item_key(url) or item_key(current) != item_key(url):
+                    return 'unknown', 'Alertă nativă: redirecționare către altă ofertă'
             if ebay:
                 observed_ebay = ebay_target(current)
                 if not observed_ebay or (observed_ebay['id'], observed_ebay['variation']) != (ebay['id'], ebay['variation']):
@@ -813,6 +862,9 @@ async def _verify_offer(listing: dict, client) -> tuple:
                 current = destination
                 continue
             state, reason = inspect_page(listing, response.text, response.status_code, current,checked_at=response_started)
+            if state == 'unknown' and listing.get('_native_mail') and listing.get('_availability_conflict'):
+                # A fresh primary reservation overrides older fallback/cache content.
+                return state, reason
             if (state == 'unknown' and (urlsplit(current).hostname or '').lower()
                     in ('willhaben.at','www.willhaben.at')):
                 try:
@@ -860,7 +912,7 @@ async def _verify_offer(listing: dict, client) -> tuple:
                     reason = 'Public Chromium: ' + reason
                 except Exception:
                     pass  # failed access remains unknown, never proof of sold
-            if state == 'unknown':
+            if state == 'unknown' and not (listing.get('_native_mail') and listing.get('_availability_conflict')):
                 from primary_page_reserve import fresh_primary_page
                 recovered = await fresh_primary_page(current, client)
                 if recovered:

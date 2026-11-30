@@ -7,6 +7,15 @@ def snapshot(conn, now=None):
     now = time.time() if now is None else now
     tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     result = {'checked':now,'physical_phone_sound_verified':False}
+    if 'marketplace_first_observations' in tables:
+        rows = conn.execute('''SELECT m.platform,m.item_id,m.observed,c.observed,c.source,d.observed,d.availability
+            FROM marketplace_first_observations m
+            LEFT JOIN marketplace_first_observations c ON c.platform=m.platform AND c.item_id=m.item_id AND c.lane='collector'
+            LEFT JOIN marketplace_first_observations d ON d.platform=m.platform AND d.item_id=m.item_id AND d.lane='delivered'
+            WHERE m.lane='mail' ORDER BY m.observed DESC LIMIT 20''').fetchall()
+        result['recent_native_mail_items'] = [
+            dict(zip(('platform', 'item_id', 'mail_discovered_at', 'collector_discovered_at',
+                      'collector', 'telegram_accepted_at', 'availability_at_delivery'), row)) for row in rows]
     if 'pending_alerts' in tables:
         count,oldest = conn.execute('SELECT count(*),min(queued_at) FROM pending_alerts').fetchone()
         result['outbox_pending'] = count

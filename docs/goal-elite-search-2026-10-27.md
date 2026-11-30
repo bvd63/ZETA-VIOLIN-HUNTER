@@ -1,3 +1,7 @@
+# Extindere aprobată la 30 noiembrie 2026
+
+Prioritatea este găsirea instrumentelor second-hand. Tura include căutarea italiană Mercatino, raportarea fiecărei căutări Mercari Japonia, prioritatea modelelor menționate în descrierea primară, originea vânzătorului Reverb și folosirea opțională a alertelor de căutare ale platformelor. Probăm anunțuri publicate, retrase, rezervate, cu alt ID și cu recomandări pe aceeași pagină. Comparăm pe ID prima observare prin e-mail și prin colector cu livrarea pe Telegram. Proba de e-mail real cere o căsuță IMAP configurată și primirea unei alerte de la o platformă. Piloturile Facebook depind de accesul și rezerva efectivă. [Configurarea și măsurarea rezultatelor](secondhand-discovery.md)
+
 # Extindere explicită —16noiembrie2026, cinci puncte
 
 Proprietarul a cerut implementarea tuturor celor4puncte recomandate și a adăugatFacebookMarketplacecuaccentUS/CA, plusUK/FR/DE/ES. Cerințele, limitele și acceptarea curentă sunt în[search-milestone-2026-11-16.md](search-milestone-2026-11-16.md). Această cerere autorizează continuarea lucrului sigur independent de starea vecheblocked a controluluiGoal; nu inventăm o comandă deResume și nu declarămîndeplinitobiectivulgeneral. Păstreazătoatecăutărileoriginale și corecția explicităNativeLeboncoin. Urmeazădateleefectivealeultimuluirelease, nu noteleistoricepending.

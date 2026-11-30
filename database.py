@@ -234,7 +234,24 @@ class Database:
             return False
 
     def was_url_alerted(self, url: str, auction_end: str = "") -> bool:
-        row = self.conn.execute("SELECT auction_end FROM delivered_urls WHERE url = ?", (canonical_url(url),)).fetchone()
+        canonical = canonical_url(url)
+        row = self.conn.execute("SELECT auction_end FROM delivered_urls WHERE url = ?", (canonical,)).fetchone()
+        if not row:
+            # Marketplace emails can use a different slug for the same permanent
+            # item ID. Keep historical keys and restrict alias lookups to this host.
+            from native_mail import item_key
+            target = item_key(canonical)
+            if target:
+                parts = urlsplit(canonical)
+                hosts = (("kleinanzeigen.de", "m.kleinanzeigen.de") if target[0] == "Kleinanzeigen"
+                         else (parts.netloc,))
+                for host in hosts:
+                    prefix = "https://" + host
+                    aliases = self.conn.execute("SELECT url,auction_end FROM delivered_urls WHERE url>=? AND url<?",
+                                                (prefix + "/", prefix + "0"))
+                    if any(item_key(previous) == target and not (auction_end and end and end != auction_end)
+                           for previous, end in aliases):
+                        return True
         if not row:
             return False
         # The same asset URL can be used for a fresh auction. Allow a new alert

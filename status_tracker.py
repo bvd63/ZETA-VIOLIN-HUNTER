@@ -219,6 +219,8 @@ class StatusTracker:
             from config import Config
             status["schedule"] = {"hours": Config.SEARCH_HOURS, "timezone": Config.SEARCH_TIMEZONE}
             from provider_state import read
+            status['native_mail'] = {'poll': read('native_mail:health', {}),
+                                     'verification': read('native_mail:verification', {})}
             status['reverb_incremental'] = {'enabled':Config.REVERB_INCREMENTAL_ENABLED,'minute':15,
                                           'last_attempt':read('reverb:incremental:health',{}),
                                           'changes_scheduled_cycle':False}

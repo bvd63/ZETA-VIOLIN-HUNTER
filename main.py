@@ -56,6 +56,7 @@ from scrapers.olx import OlxScraper  # noqa: E402
 from scrapers.subito import SubitoScraper  # noqa: E402
 from scrapers.shopify_dealers import ShopifyDealersScraper  # noqa: E402
 from scrapers.mercari_jp import MercariJPScraper  # noqa: E402
+from scrapers.mercatino import MercatinoScraper  # noqa: E402
 from scrapers.guitar_center import GuitarCenterScraper  # noqa: E402
 from scrapers.reddit_scraper import RedditScraper  # noqa: E402
 from scrapers.facebook_marketplace import FacebookMarketplaceScraper  # noqa: E402
@@ -139,6 +140,7 @@ def build_scrapers() -> list:
         GumtreeScraper(),
         OlxScraper(),
         SubitoScraper(),
+        MercatinoScraper(),
         ShopifyDealersScraper(),
         MercariJPScraper(),
         GuitarCenterScraper(),          # runs only with US egress
@@ -199,9 +201,10 @@ async def _verify_search_hits(candidates: list, db: Database, http: httpx.AsyncC
             continue
         if state == 'collection':
             children = listing.pop('_collection_leads', [])
+            pages = listing.pop('_collection_pages', [])
             from discovery_queue import DiscoveryQueue
             with DiscoveryQueue(queue_namespace or 'search:Collections') as queue:
-                queue.put(children)
+                queue.put(children + pages)
             if queue_namespace:
                 complete(queue_namespace, listing, 3600)
             dropped['collection_expanded'] = dropped.get('collection_expanded', 0) + len(children)
@@ -300,7 +303,7 @@ async def _run_scraper_with_resilience(scraper, db: Database, price_tracker: Pri
 
                 for listing in listings:
                     remember_indexed_closed(listing)
-                    record_candidate(listing, 'discovered')
+                    record_candidate(listing, 'discovered', discovery_source=scraper.name)
                     reason = classify(listing)
                     native_clue = has_zeta_signal(str(listing.get('title') or '') + ' ' +
                                                   str(listing.get('description') or '')) or listing.get('_query_identity_unverified') is True
@@ -459,7 +462,7 @@ async def _verify_delivery_offer(listing: dict, http) -> tuple:
     if state == 'collection':
         from discovery_queue import DiscoveryQueue
         with DiscoveryQueue('search:Collections') as queue:
-            queue.put(listing.pop('_collection_leads', []))
+            queue.put(listing.pop('_collection_leads', []) + listing.pop('_collection_pages', []))
         state = 'non_sale'  # children are retained; the list itself is not a product
     record_candidate(listing, state, reason)
     return state, reason
@@ -469,8 +472,10 @@ async def _deliver(notifier: TelegramNotifier, db: Database, price_tracker: Pric
     """Send listings; mark as seen/alerted ONLY the delivered ones."""
     unique, urls = [], set()
     from database import canonical_url
+    from native_mail import item_key
     for listing in listings:
         url = canonical_url(listing.get("url", ""))
+        identity = item_key(url) or url
         review = source_review_hold(listing.get('url',''))
         if review:
             if not db.was_url_alerted(listing.get('url',''),listing.get('auction_end','')):
@@ -480,11 +485,11 @@ async def _deliver(notifier: TelegramNotifier, db: Database, price_tracker: Pric
                 db.enqueue(retained)
             record_candidate(listing,'review_hold',review)
             continue
-        if url in urls or db.was_url_alerted(listing.get("url", ""), listing.get("auction_end", "")):
+        if identity in urls or db.was_url_alerted(listing.get("url", ""), listing.get("auction_end", "")):
             if db.was_url_alerted(listing.get("url", ""), listing.get("auction_end", "")):
                 db.discard_pending(listing.get("url", ""))
             continue
-        urls.add(url)
+        urls.add(identity)
         if listing.get('source') != 'search':
             listing['_direct_item_candidate'] = True
         db.enqueue(listing)
@@ -665,6 +670,38 @@ async def reverb_incremental_tick() -> None:
                 log.warning('Reverb incremental deferred (%s); ordinary schedule/outbox preserved',type(exc).__name__)
             finally:
                 prices.close()
+                db.close()
+
+
+async def native_mail_tick() -> None:
+    """Poll the dedicated inbox independently. Keep discovery durable if the core is busy."""
+    from native_mail import poll_native_mail
+    from discovery_queue import DiscoveryQueue
+    from provider_state import write
+    namespace = 'search:Native mail'
+    health = await poll_native_mail()
+    if health.get('state') in ('disabled', 'incomplete') or search_cycle_lock.locked():
+        return
+    local = _local_now()
+    hours = {int(h) for h in Config.SEARCH_HOURS.split(',') if h.strip().isdigit()}
+    if (local.hour in hours and local.minute < 10) or ((local.hour + 1) % 24 in hours and local.minute >= 55):
+        return
+    async with search_cycle_lock:
+        with spending_scope('queue'):
+            with DiscoveryQueue(namespace) as queue:
+                if not queue.due_count():
+                    return
+                selected = queue.claim(4)
+            db = Database()
+            try:
+                dropped = {}
+                async with httpx.AsyncClient(timeout=10, follow_redirects=False) as http:
+                    ready = await _verify_search_hits(selected, db, http, dropped, namespace,
+                                                      deadline=25, concurrency=2)
+                write('native_mail:verification', {'checked': time.time(), 'claimed': len(selected),
+                      'queued_for_delivery': len(ready), **verification_counts(dropped)})
+                log.info('Native mail: %d details claimed, %d eligible queued for delivery', len(selected), len(ready))
+            finally:
                 db.close()
 
 
@@ -1093,6 +1130,8 @@ async def main():
     scheduler.add_job(pushover_tick, "interval", minutes=1, id="pushover-notifications",
                       max_instances=1, coalesce=True, misfire_grace_time=60)
     scheduler.add_job(detail_queue_tick, 'interval', minutes=10, id='detail-queue',
+                      max_instances=1, coalesce=True, misfire_grace_time=60)
+    scheduler.add_job(native_mail_tick, 'interval', minutes=3, id='native-market-alerts',
                       max_instances=1, coalesce=True, misfire_grace_time=60)
     scheduler.add_job(reverb_incremental_tick, 'cron', minute=15, id='reverb-incremental',
                       max_instances=1, coalesce=True, misfire_grace_time=60)

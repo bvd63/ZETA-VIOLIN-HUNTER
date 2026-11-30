@@ -17,6 +17,29 @@ ARTISTS = ("Jean-Luc Ponty", "Boyd Tinsley", "Eileen Ivers")
 PREFERRED_QUERIES = ("Zeta JLP", "Zeta sunburst", "Zeta tobacco burst", "Zeta JLP Burst")
 JLP_RX = re.compile(r"\bjlp(?:[\s-]?[45])?\b|\bjean[\s-]*luc[\s-]*ponty\b", re.I)
 BURST_RX = re.compile(r"\b(?:sun[\s-]*burst|(?:tobacco|honey|jlp)[\s-]*burst)\b", re.I)
+STRADOS_MODEL_RX = re.compile(r"\bstrados\b|ストラドス|스트라도스", re.I)
+JV_PATTERN = r"\bjv[\s-]?(?:44|45|4|5)\b|\bjvs[\s-]?4\b"
+JAZZ_TITLE_RX = re.compile(r"\bjazz\b|" + JV_PATTERN, re.I)
+JAZZ_DESCRIPTION_RX = re.compile(
+    JV_PATTERN + r"|\bjazz[\s-]+(?:fusion|standard|modern|classic|acoustic\s+pro|legacy)\b"
+    r"|\b(?:zeta|model|modèle|modell|modelo|modello)\s*[:=-]?\s*jazz\b", re.I)
+# Stop at a reference to a different item. A model before that reference
+# still describes the item (e.g. "JV5, unlike the Strados").
+REFERENCE_RX = re.compile(
+    r"\b(?:compatib\w*|kompatib\w*|fits?|works with|similar to|compared (?:with|to)|unlike|"
+    r"sounds? like|looks? like|same as|as on|instead of|in contrast to|upgrad\w* from|"
+    r"(?:used to|also) own|my other|my old|my previous|resembl\w*|similaire à|comme (?:un|une|le|la)|"
+    r"compar[ée]\w* (?:à|au|avec)|contrairement|ähnlich|vergleichbar|wie (?:ein\w*|der|das)|"
+    r"simile (?:a|al)|parecido (?:a|al)|a diferencia de|vergelijkbaar|lijkt op|"
+    r"plays? (?:mostly )?jazz|(?:for playing|music for|ideal for) jazz)\b"
+    r"|兼容|類似|类似|호환", re.I)
+NEGATED_MODEL_RX = re.compile(
+    r"\b(?:not|pas|kein(?:e|en)?|non è|no es|geen)\s+(?:(?:a|an|the|un|une|le|la|el|een|zeta|model)\s+)*$", re.I)
+REFERENCE_SUFFIX_RX = re.compile(
+    r"\s*(?:[\s-]*(?:style|compatible|comparison|replacement)\b|(?:violin\s+)?"
+    r"(?:case|pickup|bridge|preamp|manual|bow|étui|chevalet|tonabnehmer)\b"
+    r"|(?:is\s+)?not\s+(?:included|for sale)|用(?:の|$)|向け|と(?:同じ|比較)|互換"
+    r"|와\s*(?:호환|비슷)|과\s*(?:호환|비슷)|专用|適用)", re.I)
 CJK = r"\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af"
 SCRIPT_BOUNDARY_RX = re.compile(r"(?<=[a-z0-9])(?=[" + CJK + r"])|(?<=[" + CJK + r"])(?=[a-z0-9])", re.I)
 TYPOGRAPHIC_DASHES = str.maketrans({c:'-' for c in '\u2010\u2011\u2012\u2013\u2014\u2212'})
@@ -27,27 +50,70 @@ def normalize_identity_text(text: str) -> str:
     return SCRIPT_BOUNDARY_RX.sub(" ", unicodedata.normalize("NFKC", text).translate(TYPOGRAPHIC_DASHES))
 
 
+def _description_mentions(description: str, pattern: re.Pattern) -> bool:
+    if not pattern.search(description):
+        return False
+    for clause in re.split(r"[.!?;,\n。！？；，]|\b(?:but|mais|aber|pero|ma)\b", description, flags=re.I):
+        own_item = REFERENCE_RX.split(clause, maxsplit=1)[0]
+        for match in pattern.finditer(own_item):
+            if not (NEGATED_MODEL_RX.search(own_item[:match.start()])
+                    or REFERENCE_SUFFIX_RX.match(own_item, match.end())):
+                return True
+    return False
+
+
+def _item_description(listing: dict) -> str:
+    if listing.get("source") == "search" and not listing.get("_primary_content_checked"):
+        return ""
+    return normalize_identity_text(str(listing.get("description") or ""))
+
+
+def _is_strados(primary: tuple[str, str], description: str) -> bool:
+    if any(_description_mentions(field, STRADOS_MODEL_RX) for field in primary):
+        return True
+    if not _description_mentions(description, STRADOS_MODEL_RX):
+        return False
+    # A mention in the body of another instrument cannot override the actual
+    # signature/Jazz model identified in the title or structured model field.
+    return not any(_description_mentions(field, pattern) for field in primary
+                   for pattern in (JLP_RX, JAZZ_DESCRIPTION_RX))
+
+
 def is_low_interest(listing: dict) -> bool:
     """Owner deprioritizes Strados. This never rejects a listing or guesses photos."""
-    primary = normalize_identity_text(" ".join(str(listing.get(k) or "") for k in ("title", "model")))
-    return bool(re.search(r"\bstrados\b|ストラドス|스트라도스", primary, re.I))
+    primary = tuple(normalize_identity_text(str(listing.get(k) or "")) for k in ("title", "model"))
+    return _is_strados(primary, _item_description(listing))
 
 
 def preference_matches(listing: dict) -> list:
     """Owner's priorities, never an identity/eligibility gate or authenticity claim."""
-    if is_low_interest(listing):
+    primary = tuple(normalize_identity_text(str(listing.get(k) or "")) for k in ("title", "model"))
+    description = _item_description(listing)
+    if _is_strados(primary, description):
         return []
-    text = normalize_identity_text(" ".join(str(listing.get(k) or "") for k in
-                                          ("title", "description", "model", "finish")))
+    finish = normalize_identity_text(str(listing.get("finish") or ""))
+    # Existing JLP/finish discovery hints still rank web snippets for verification.
+    # Only extend Jazz/JV matching into a marketplace's own description.
+    hint = description or normalize_identity_text(str(listing.get("description") or ""))
     matches = []
-    if JLP_RX.search(text):
+    if (any(_description_mentions(field, JLP_RX) for field in primary)
+            or JLP_RX.search(finish) or _description_mentions(hint, JLP_RX)):
         matches.append("Jean-Luc Ponty / JLP menționat")
-    primary = normalize_identity_text(" ".join(str(listing.get(k) or "") for k in ("title", "model")))
-    if re.search(r"\bjazz\b|\bjv[\s-]?(?:44|45|4|5)\b|\bjvs[\s-]?4\b", primary, re.I):
+    if (any(_description_mentions(field, JAZZ_TITLE_RX) for field in primary)
+            or _description_mentions(description, JAZZ_DESCRIPTION_RX)):
         matches.append("Jazz / JV menționat; căluș de confirmat în fotografii")
-    if BURST_RX.search(text):
+    if (any(BURST_RX.search(field) for field in primary)
+            or BURST_RX.search(finish) or _description_mentions(hint, BURST_RX)):
         matches.append("finisaj sunburst / burst menționat")
+    if matches:
+        from filters import _identity_metadata, has_noise, instrument_sale_title, is_excluded_intent, is_other_brand
+        title = instrument_sale_title(primary[0])
+        if (is_other_brand(title) or has_noise(title, description, metadata=_identity_metadata(listing))
+                or is_excluded_intent(title, description)):
+            return []
     return matches
+
+
 STRING_VARIANTS = tuple(
     variant for count, word in ((4, "four"), (5, "five"))
     for variant in (f"{count}-string", f"{count}-strings", f"{count} string",

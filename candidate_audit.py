@@ -7,7 +7,7 @@ from database import canonical_url, connect
 log = logging.getLogger(__name__)
 
 
-def record_candidate(item: dict, stage: str, reason: str = '') -> None:
+def record_candidate(item: dict, stage: str, reason: str = '', *, discovery_source: str = '') -> None:
     conn = None
     try:
         url = canonical_url(item.get('url', ''))
@@ -18,6 +18,19 @@ def record_candidate(item: dict, stage: str, reason: str = '') -> None:
             id INTEGER PRIMARY KEY, url TEXT NOT NULL, source TEXT, title TEXT,
             stage TEXT, reason TEXT, created REAL)''')
         conn.execute('CREATE INDEX IF NOT EXISTS candidate_events_url ON candidate_events(url,id)')
+        if (stage == 'discovered' and discovery_source) or stage == 'delivered':
+            from native_mail import item_key
+            identity = item_key(url)
+            if identity:
+                lane = ('delivered' if stage == 'delivered' else
+                        'mail' if item.get('_native_mail') else 'collector')
+                conn.execute('''CREATE TABLE IF NOT EXISTS marketplace_first_observations (
+                    platform TEXT, item_id TEXT, lane TEXT, observed REAL NOT NULL, source TEXT,
+                    availability TEXT, PRIMARY KEY(platform,item_id,lane))''')
+                conn.execute('''INSERT OR IGNORE INTO marketplace_first_observations
+                    (platform,item_id,lane,observed,source,availability) VALUES (?,?,?,?,?,?)''',
+                             (*identity, lane, time.time(), discovery_source or item.get("platform", ""),
+                              item.get('verification', '') if stage == 'delivered' else ''))
         previous = conn.execute('SELECT stage,reason FROM candidate_events WHERE url=? ORDER BY id DESC LIMIT 1', (url,)).fetchone()
         if previous != (stage, reason):
             inserted = conn.execute('INSERT INTO candidate_events (url,source,title,stage,reason,created) VALUES (?,?,?,?,?,?)',

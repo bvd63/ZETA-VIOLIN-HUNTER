@@ -7,21 +7,43 @@ from urllib.parse import urljoin, urlsplit
 from database import canonical_url
 from source_policy import is_disabled_source
 
-MERCATINO_ITEM = re.compile(r'/mm/a_[^/]+_id\d+\.html$', re.I)
+MERCATINO_ITEM = re.compile(r'/mm/a_[^/]+_id(\d+)\.html$', re.I)
+
+
+def _mercatino_path(url: str) -> str:
+    try:
+        parts = urlsplit(url)
+        if (parts.scheme not in ('http', 'https') or parts.username is not None
+                or parts.password is not None or parts.port not in (None, 80, 443)
+                or parts.hostname not in ('mercatinomusicale.com', 'www.mercatinomusicale.com')):
+            return ''
+        return parts.path
+    except ValueError:
+        return ''
+
+
+def mercatino_item_id(url: str) -> str:
+    match = MERCATINO_ITEM.fullmatch(_mercatino_path(url))
+    return match[1] if match else ''
 
 
 def mercatino_item(url: str) -> bool:
-    parts = urlsplit(url)
-    return (parts.hostname or '').removeprefix('www.') == 'mercatinomusicale.com' and bool(MERCATINO_ITEM.fullmatch(parts.path))
+    return bool(mercatino_item_id(url))
 
 
 def known_collection_url(url: str) -> bool:
-    parts = urlsplit(url)
-    return ((parts.hostname or '').lower().removeprefix('www.') == 'mercatinomusicale.com'
-            and parts.path.startswith('/mm/s_'))
+    path = _mercatino_path(url)
+    return path.startswith('/mm/s_') or path.lower() == '/ann/search.asp'
 
 
-def collection_leads(soup, url: str, item_page: bool) -> list | None:
+def mercatino_public_url(url: str) -> str:
+    """The bare-domain redirect drops the item path. Keep the working www host on alerts."""
+    if mercatino_item(url) or known_collection_url(url):
+        return urlsplit(url)._replace(scheme='https', netloc='www.mercatinomusicale.com').geturl()
+    return url
+
+
+def collection_leads(soup, url: str, item_page: bool, *, next_pages=None) -> list | None:
     """None means not a proven collection; [] is a recognized empty list.
 
     An ItemList nested in a product recommendation is not primary-page proof.
@@ -30,6 +52,12 @@ def collection_leads(soup, url: str, item_page: bool) -> list | None:
     parts = urlsplit(url)
     host = (parts.hostname or '').lower().removeprefix('www.')
     known = known_collection_url(url)
+    if known and (parts.path.lower() == '/ann/search.asp' or soup.select_one('#search_main')):
+        from scrapers.mercatino import search_page
+        leads, pages = search_page(soup, url)
+        if next_pages is not None:
+            next_pages.extend(pages)
+        return leads
     collection = known
     if not item_page and not known:
         primary_product = False
@@ -82,6 +110,7 @@ def collection_leads(soup, url: str, item_page: bool) -> list | None:
         title = title or urlsplit(target).path.rsplit('/', 1)[-1].replace('-', ' ')
         results.append({'id': 'collection_' + hashlib.sha256(target.encode()).hexdigest()[:20],
                         'platform': host, 'title': title[:300], 'description': '', 'source': 'search',
-                        'url': target, 'price': 'See listing', 'location': 'Unknown', 'image_url': '',
+                        'url': mercatino_public_url(target) if known else target,
+                        'price': 'See listing', 'location': 'Unknown', 'image_url': '',
                         '_discovered_via': url, '_discovery_priority': 2})
     return results
