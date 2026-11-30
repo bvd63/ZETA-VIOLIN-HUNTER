@@ -4,7 +4,7 @@ An index query is not a fresh Marketplace crawl. Returned locations may differ
 from the requested radius; neither a URL nor Actor success proves coverage.
 """
 from urllib.parse import urlencode
-from keywords import MODEL_CODES, STRING_VARIANTS, PREFERRED_QUERIES
+from keywords import MODEL_CODES, ROTATING_MODEL_CODES, STRING_VARIANTS, PREFERRED_QUERIES
 
 WEIGHTS = ('US','CA','US','GB','CA','FR','US','DE','CA','ES','US','CA')
 REGIONS = {
@@ -31,7 +31,7 @@ def regional_entry(cursor):
     visit = (cursor//len(WEIGHTS))*WEIGHTS.count(country) + WEIGHTS[:cursor%len(WEIGHTS)].count(country)
     language,cities = REGIONS[country]
     terms = ('zeta','zetta','zeta jazz fusion','zeta jean luc ponty','zeta JLP','zeta sunburst') + tuple(
-        'zeta '+code for code in MODEL_CODES) + tuple('zeta '+v for v in STRING_VARIANTS) + tuple(PREFERRED_QUERIES)
+        'zeta '+code for code in ROTATING_MODEL_CODES) + tuple('zeta '+v for v in STRING_VARIANTS) + tuple(PREFERRED_QUERIES)
     term = terms[visit % len(terms)]
     # Mixed-radix traversal covers EVERY term/city pair, even when their
     # lengths share a divisor. Simple synchronized modulo can omit aliases.

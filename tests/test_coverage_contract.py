@@ -94,6 +94,16 @@ class CoverageContractTests(unittest.TestCase):
         self.assertTrue({'TavilyScraper', 'ExaScraper'} <= current)
 
     def test_models_languages_strings_and_site_groups_retained(self):
+        from facebook_regions import regional_entry
+        from scrapers.craigslist import CraigslistScraper
+        from scrapers.serper import regional_queries
+        self.assertIn('PV244', MODEL_CODES)
+        self.assertIn('PV244', regional_entry(0)['query'])
+        self.assertIn('PV244', regional_entry(1)['query'])
+        self.assertTrue(all('PV244' in query for query, _ in regional_queries()))
+        craigslist = CraigslistScraper.plan_queries()
+        self.assertEqual(len(craigslist), 4)
+        self.assertIn('PV244', craigslist[3][0].split(' | '))
         self.assertLessEqual(set(BASE['codes']), set(MODEL_CODES))
         self.assertEqual(BASE['names'], list(MODEL_NAMES))
         self.assertEqual(BASE['strings'], list(STRING_VARIANTS))
@@ -119,7 +129,7 @@ class CoverageContractTests(unittest.TestCase):
 
     def test_brave_retains_fixed_queries_and_original_matrix_cadence(self):
         # OR-added model aliases widen these five auction queries.
-        clean = lambda q: q.replace(' OR JV5 OR JLP4 OR JV4', '')
+        clean = lambda q: q.replace(' OR JV5 OR JLP4 OR JV4 OR PV244', '')
         self.assertEqual(BASE['priority_queries'], [clean(q) for q in PRIORITY_QUERIES])
         self.assertEqual(BASE['web'], [clean(q) for q in MATRIX_KEYWORDS])
         with patch.object(Config, 'BRAVE_QUERIES_PER_RUN', 16):

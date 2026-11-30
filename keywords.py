@@ -6,7 +6,10 @@ import unicodedata
 from zoneinfo import ZoneInfo
 
 BASE_MODEL_CODES = ("JV44", "JV45", "SV24", "SV25", "SV43", "SV244", "CV44", "EV25", "EV44", "JVS4", "JLP5")
-MODEL_CODES = BASE_MODEL_CODES + ("JV5", "JLP4", "JV4")
+# Single-term slots retain their existing city/alias rotation. The native
+# Reverb PV244 supplies an additional term for identity and grouped searches.
+ROTATING_MODEL_CODES = BASE_MODEL_CODES + ("JV5", "JLP4", "JV4")
+MODEL_CODES = ROTATING_MODEL_CODES + ("PV244",)
 MODEL_NAMES = (
     "jazz fusion", "jazz standard", "jazz modern", "jazz classic", "jazz acoustic pro",
     "jazz fusion legacy", "fusion legacy", "jazz legacy", "strados modern",

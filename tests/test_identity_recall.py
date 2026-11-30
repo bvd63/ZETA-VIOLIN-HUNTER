@@ -31,6 +31,29 @@ def listing(**fields: object) -> dict:
 
 
 class IdentityRecallTests(unittest.TestCase):
+    def test_pv244_recognized_in_sparse_and_multilingual_marketplace_cards(self) -> None:
+        # Reverb 102768837 identifies PV244 as the model. Copying its title
+        # without the description used to lose identity on Marketplace cards.
+        from scrapers.apify_facebook import discovery_reason
+        for item in (
+            listing(title='Rare ZETA PV244 Professional Series Serial #25 | Excellent Condition'),
+            listing(title='PV-244 violon électrique'),
+            listing(title='PV244小提琴'),
+            listing(title='Music room lot', brand='Zeta', model='PV 244'),
+            listing(title='Lot', description='Violon PV‑244 avec étui.'),
+        ):
+            with self.subTest(title=item['title']):
+                self.assertEqual(classify(item), '')
+                self.assertEqual(preference_matches(item), [])
+        self.assertEqual(discovery_reason(listing(title='PV244')), '')
+        from filters import has_zeta_signal
+        for title in ('PV2440', 'XPV244', 'PV244X'):
+            self.assertFalse(has_zeta_signal(title))
+        for title in ('PV244', 'Case for ZETA PV244 violin', 'ZETA PV244 bridge only',
+                      'SOLD - ZETA PV244', 'Fender violin with ZETA PV244 pickup'):
+            with self.subTest(title=title):
+                self.assertTrue(classify(listing(title=title)))
+
     def test_complete_violin_with_other_brand_or_midi_equipment_is_retained(self) -> None:
         titles = [
             'Zeta JV5 electric violin + Yamaha amplifier',

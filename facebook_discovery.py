@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 from config import Config
 from database import connect
-from keywords import MODEL_CODES, PREFERRED_QUERIES
+from keywords import ROTATING_MODEL_CODES, PREFERRED_QUERIES
 
 US_REGIONS = (
     'Los Angeles California', 'New York New York', 'Chicago Illinois', 'Nashville Tennessee',
@@ -17,7 +17,7 @@ US_REGIONS = (
     'Portland Oregon', 'Cleveland Ohio', 'San Diego California', 'Las Vegas Nevada',
 )
 TERMS = ('Zeta violin', 'Zetta violin', 'Zeta 4-string', 'Zeta 5-strings', 'Zeta Jazz Fusion',
-         'Strados violin') + tuple('Zeta ' + code for code in MODEL_CODES)
+         'Strados violin') + tuple('Zeta ' + code for code in ROTATING_MODEL_CODES)
 
 
 def queries(cursor: int, count: int, offset: int = 0) -> list:

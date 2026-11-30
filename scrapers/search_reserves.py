@@ -15,7 +15,7 @@ from config import Config
 from provider_state import read, write, reserve_work, claim_window
 from scrapers.base import BaseScraper
 from scrapers.google import SITE_GROUPS, AUCTION_GROUPS, US_MARKET_GROUPS
-from keywords import WEB_KEYWORDS, ADDITIONAL_WEB_KEYWORDS, MODEL_CODES, MODEL_NAMES
+from keywords import WEB_KEYWORDS, ADDITIONAL_WEB_KEYWORDS, MODEL_CODES, ROTATING_MODEL_CODES, MODEL_NAMES
 from source_policy import is_disabled_source
 from facebook_discovery import queries as facebook_queries
 from http_limits import retry_after_seconds
@@ -158,7 +158,7 @@ class TavilyScraper(ReserveSearch):
         # 16/cycle * 62 = 992 Basic credits; original fourteen calls preserved.
         count = min(Config.TAVILY_EXTRA_QUERIES_PER_RUN,
                     max(0, self.daily_limit // Config.RUNS_PER_DAY - Config.TAVILY_QUERIES_PER_RUN))
-        aliases = list(MODEL_CODES) + ["Zeta " + name for name in MODEL_NAMES]
+        aliases = list(ROTATING_MODEL_CODES) + ["Zeta " + name for name in MODEL_NAMES]
         result = []
         for i in range(count):
             slot = cursor + i

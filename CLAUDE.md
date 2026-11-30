@@ -5,6 +5,8 @@
 
 ## November 30 — second-hand discovery
 
+Reverb item 102768837 lists PV244 as its model. The classifier now recognizes that code with an instrument word in any supported language or with the Zeta brand. A bare code remains a discovery clue. The grouped public Facebook, web and Craigslist queries include PV244 in an existing request. Single-term native and Actor rotations keep their original slots. PV244 alone carries no Jazz, JLP or sunburst preference.
+
 GovDeals and AllSurplus use the official search card's title, description, maker, model and category to order their existing 30 detail checks. The old queue put an industrial 3M ZETA PLUS filter ahead of five violin titles per storefront. Old cards are re-ranked in place, preserving leases and the oldest-item share. Only an identified primary detail supplies maker/model/category to the final classifier. HTTP 204 leaves availability unresolved and the lot queued. The archived Zeta lot 370/12180 still reports SOA.
 
 OLX searches Poland, Portugal, Bulgaria and Ukraine. From November 24 through the morning of November 30, all 13 scheduled cycles received 403 on all 32 native requests. Ordinary public results pages also returned 403 from production in a separate check. Record the country, term, HTTP response and parsed row count for each native query. A malformed row must leave its siblings available for primary verification. A 403 leaves the country's inventory unknown.
