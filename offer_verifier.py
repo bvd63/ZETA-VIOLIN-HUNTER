@@ -11,6 +11,7 @@ from urllib.parse import urlsplit, parse_qs, urljoin
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
+import httpx
 from bs4 import BeautifulSoup
 from filters import is_editorial_url, classify
 from liveness import looks_dead, UA, REVERB_ITEM_RX
@@ -500,6 +501,8 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
         listing.setdefault('_discovery_description', listing.get('description', ''))
         listing['description'] = ''
     market_status = marketplace_status.inspect(soup, final_url, market, listing, complete=len(text) <= page_limit) if market else None
+    if market and market[0] == 'Kleinanzeigen':
+        listing['_klein_stock_incomplete'] = market_status is None
     if market_status:
         stock, message = market_status
         if stock == 'non_sale':
@@ -1077,6 +1080,23 @@ async def _verify_offer(listing: dict, client) -> tuple:
                     original_mercari or listing.get('_native_mail') or marketplace_status.target(url)):
                 # A fresh primary reservation overrides older fallback/cache content.
                 return state, reason
+            if (state == 'unknown' and primary_market and primary_market[0] == 'Kleinanzeigen'
+                    and response.status_code == 200 and listing.pop('_klein_stock_incomplete', False)):
+                # A partial rendering can expose the title/price but omit the ad
+                # status. Revalidate the same public item once before alerting.
+                probe = dict(listing)
+                observed = time.time()
+                try:
+                    again = await client.get(current, follow_redirects=False, timeout=5,
+                        headers={'User-Agent': UA, 'Accept':'text/html', 'Cache-Control':'no-cache'})
+                    reason = f'Kleinanzeigen: disponibilitate neconfirmată după reverificare (HTTP {again.status_code})'
+                    if again.status_code in (200, 404, 410) and marketplace_status.target(str(again.url)) == primary_market:
+                        verdict, detail = inspect_page(probe, again.text, again.status_code, str(again.url), checked_at=observed)
+                        if probe.get('_market_stock_observation') or probe.get('_availability_conflict'):
+                            listing.update(probe)
+                            return verdict, 'Reverificare Kleinanzeigen: ' + detail
+                except httpx.HTTPError as exc:
+                    reason = 'Kleinanzeigen: disponibilitate neconfirmată după reverificare (' + type(exc).__name__ + ')'
             if (state == 'unknown' and (urlsplit(current).hostname or '').lower()
                     in ('willhaben.at','www.willhaben.at')):
                 try:

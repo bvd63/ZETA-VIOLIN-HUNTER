@@ -54,14 +54,28 @@ def remember(key, state, observed):
     record_stock(PREFIX, {':'.join(key): state}, observed, RANK)
 
 
-def _kleinanzeigen(soup, identifier, listing):
+def _kleinanzeigen(soup, identifier, listing, canonical):
     product = soup.select_one('#viewad-product')
+    heading = product.select_one('#viewad-title') if product else None
+    if canonical and not heading:
+        main = soup.find('main') or soup.body or soup
+        headings = [h for h in main.find_all('h1') if not h.find_parent(('aside','nav','footer','a'))
+                    and not any(re.search(r'recommend|related|similar|suggest', ' '.join(p.get('class', [])), re.I)
+                                for p in h.parents)]
+        if len(headings) == 1:
+            heading = headings[0]
+    if heading:
+        listing['title'] = heading.get_text(' ', strip=True)
+        listing['_primary_content_checked'] = True
+        # A translated string in a script or a sold accessory mentioned in the
+        # description has no bearing on the violin. This is the main title badge.
+        status = re.match(r'^(Gelöscht|Verkauft|Abgelaufen|Reserviert)\s*[•·]\s*\S', listing['title'], re.I)
+        if status:
+            if status[1].casefold() == 'reserviert':
+                return 'held', 'Kleinanzeigen: Reserviert în titlul anunțului'
+            return 'closed', 'Kleinanzeigen: '+status[1]+' în titlul anunțului'
     if product:
-        heading = product.select_one('#viewad-title')
         body = product.select_one('#viewad-description-text, [itemprop="description"]')
-        if heading:
-            listing['title'] = heading.get_text(' ', strip=True)
-            listing['_primary_content_checked'] = True
         if body:
             listing['description'] = body.get_text(' ', strip=True)
     for script in soup.find_all('script', src=False):
@@ -166,7 +180,7 @@ def inspect(soup, url, key, listing, *, complete=True):
         from vinted_availability import inspect as inspect_vinted
         return inspect_vinted(soup, key, listing, bool(canonicals), complete)
     if key[0] == 'Kleinanzeigen':
-        return _kleinanzeigen(soup, key[1], listing)
+        return _kleinanzeigen(soup, key[1], listing, bool(canonicals))
     if key[0] == 'Kijiji':
         from kijiji_availability import inspect as inspect_kijiji
         return inspect_kijiji(soup, url, key[1], listing)

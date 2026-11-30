@@ -5,6 +5,8 @@
 
 ## November 30 — second-hand discovery
 
+Cycle 227 delivered two additional Kleinanzeigen items as availability unknown. One Telegram heading already started with “Gelöscht •”. Subsequent ordinary reads returned the same-ID deleted flag for both ads. Both receipts were already acknowledged before the first reminder. On a primary item page, recognize the deletion prefix in the item's own heading. When a successful public item response omits stock, revalidate the same URL once before delivering it as unknown. A failed recheck does not invalidate an instrument's identity.
+
 At 17:47 EET a queued Brave result produced an unconfirmed OfferUp alert for the Las Vegas SV-24. The saved snippets omitted the SOLD badge visible in the indexed primary gallery. The receipt was closed before the first reminder or push. Preserve item-bound OfferUp negatives at notification and reminder time. A title, price or generic sale copy cannot reopen a known sale. Use current InStock evidence tied to the same item. Existing Tavily Basic searches whose selected domains include OfferUp now also read the primary gallery from returned Markdown when present. Raw content is not added to listing descriptions or to the queue.
 
 Cycle 225 rediscovered US Facebook offer 736411569566188 with a locale parameter. Its initial delivery was on October 5. Deduplicate Marketplace deliveries, within-batch alerts and notification receipts by the exact Facebook item ID across mobile/desktop and locale aliases. Retain legacy receipt IDs, acknowledgements, outbox history, separate price-drop events and genuinely different item IDs.

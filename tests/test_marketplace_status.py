@@ -74,6 +74,36 @@ class MarketplaceStatusTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.examine(VR, vintage('closed', 1))[0], 'dead')
         self.assertEqual(self.examine(VR, vintage('published', 0))[1]['_market_stock_observation'][0], 'held')
 
+    def test_german_deleted_heading_is_primary_not_a_recommendation_or_translation(self):
+        sample=german({}).split('<script>')[0]
+        self.assertEqual(self.examine(DE,sample.replace('>Zeta Geige','>Gelöscht • Zeta Geige'))[0],'dead')
+        active=german(LIVE).replace('Jazz Fusion mit Koffer','Koffer verkauft • Geige verfügbar')
+        self.assertEqual(self.examine(DE,active)[0],'live')
+        other=sample.replace('>Zeta Geige','>Gelöscht • Zeta Geige').replace('href="'+DE,'href="'+DE.replace(DE_ID,'99999999'))
+        self.assertEqual(self.examine(DE,other)[0],'unknown')
+        self.assertEqual(self.examine(DE,sample+'<aside><h1>Gelöscht • Andere Geige</h1></aside>')[0],'unknown')
+
+    async def test_partial_german_item_rechecked_once_before_unknown_delivery(self):
+        partial=german({}).split('<script>')[0]
+        for second,expected in ((german({**LIVE,'showDeletedVeil':'true'}),'dead'),
+                                (german(LIVE),'live'),(partial,'unknown')):
+            with self.subTest(expected=expected):
+                ident={'dead':'3437633598','live':'3530461705','unknown':'3437633599'}[expected]
+                url=DE.replace(DE_ID,ident)
+                calls=[]
+                def handle(req):
+                    calls.append(req)
+                    return httpx.Response(200,text=(partial if len(calls)==1 else second).replace(DE_ID,ident))
+                with patch('offer_verifier.public_dns',AsyncMock(return_value=True)), \
+                     patch('primary_page_reserve.fresh_primary_page',AsyncMock(return_value=None)):
+                    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+                        item={'url':url,'source':'search','title':'Zeta Geige'}
+                        state,_=await verify_offer(item,client)
+                self.assertEqual(state,expected)
+                self.assertEqual([str(r.url) for r in calls],[url,url])
+                self.assertEqual(calls[-1].headers['Cache-Control'],'no-cache')
+                self.assertEqual(bool(stock.hold(url)),expected=='dead')
+
     def test_other_item_or_price_only_cannot_authorize_sale_or_stock(self):
         self.assertEqual(stock.target(VR+'?ref=kijiji.ca'), ('Vintage & Rare', VR_ID))
         self.assertEqual(stock.target(DE.replace('www.', 'm.')), ('Kleinanzeigen', DE_ID))
