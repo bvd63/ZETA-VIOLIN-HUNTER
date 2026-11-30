@@ -38,6 +38,40 @@ CASE, STRADOS_2001 = json.loads((Path(__file__).parent / "fixtures/facebook_2200
 
 
 class ApifyTests(unittest.TestCase):
+    def test_search_geography_uses_the_echo_and_never_excludes_distant_cards(self):
+        from facebook_regions import regional_entry
+        from scrapers.apify_facebook import search_geography
+        sf, la = [entry['url'] for entry in regional_plan(0)]
+        self.assertEqual(la, 'https://www.facebook.com/marketplace/la/search/?query=zeta+violin&exact=false&radius=500')
+        self.assertEqual(regional_entry(0)['city'], 'losangeles')
+        self.assertIn('/marketplace/la/search/', regional_entry(0)['url'])
+        east = {**PIEDMONT_CARD, 'facebookUrl': la, 'location': {'reverse_geocode': {'state': 'MD'}}}
+        rows = [east, east, {**east, 'location': None}, PIEDMONT_CARD, {'error': 'no_items'}]
+        report = search_geography([la, sf], rows)
+        self.assertEqual(report['raw_rows'], 5)
+        self.assertEqual(report['targets'][la], {'item_rows':3, 'states':{'MD':2}, 'missing_state':1, 'unique_items':1})
+        self.assertEqual(report['targets'][sf]['item_rows'], 0)
+        self.assertEqual((report['unattributed_items'], report['invalid_rows']), (1, 1))
+        self.assertEqual(search_geography([], rows)['unattributed_items'], 4)
+
+    def test_search_geography_on_resume_uses_saved_search_targets(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(database, 'DB_PATH', str(Path(temp)/'fb.db')):
+            scraper = ApifyFacebookScraper()
+            scraper.reset_health()
+            scraper._geography = []
+            target = regional_plan(0)[1]['url']
+            with store() as conn:
+                conn.execute("INSERT INTO apify_jobs(id,phase,run_id,created) VALUES ('r','discovery','sameRun',?)", (time.time(),))
+                conn.execute('INSERT INTO apify_batch_targets VALUES (?,?)', ('r', target))
+                conn.commit()
+            scraper._consume('r', 'discovery', [{**PIEDMONT_CARD, 'facebookUrl':target}], resumed=True)
+            report, = scraper._geography
+            self.assertEqual((report['run_id'], report['dataset']), ('sameRun', 'resumed'))
+            self.assertEqual(report['targets'][target]['states'], {'CA':1})
+            self.assertEqual(scraper.fetched, 1)
+            with store() as conn:
+                self.assertEqual(conn.execute('SELECT count(*) FROM apify_items').fetchone()[0], 1)
+
     def test_older_regional_replay_cannot_erase_newer_sold_but_new_live_can_reactivate(self):
         import tempfile
         with tempfile.TemporaryDirectory() as temp,patch.object(database,'DB_PATH',str(Path(temp)/'order.db')):

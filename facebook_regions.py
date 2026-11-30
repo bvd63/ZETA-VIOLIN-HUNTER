@@ -1,4 +1,4 @@
-"""Additive regional discovery. The historical US plans remain byte-for-byte.
+"""Additive regional discovery using the same search terms and city rotation.
 
 An index query is not a fresh Marketplace crawl. Returned locations may differ
 from the requested radius; neither a URL nor Actor success proves coverage.
@@ -18,6 +18,12 @@ REGIONS = {
 }
 WORDS = {'en':'violin fiddle','fr':'violon violon électrique','de':'Geige Violine elektrische Geige',
          'es':'violín violin eléctrico'}
+
+
+def marketplace_search_url(city, term):
+    slug = 'la' if city == 'losangeles' else city
+    return 'https://www.facebook.com/marketplace/'+slug+'/search/?'+urlencode(
+        {'query':term, 'exact':'false', 'radius':500})
 
 
 def regional_entry(cursor):
@@ -42,8 +48,7 @@ def regional_entry(cursor):
             # location string cannot permanently hide an indexed instrument.
             'index_scope':index_scope,
             'query':f'site:facebook.com/marketplace/item/ {signals}'+(' '+city if index_scope=='city' else ''),
-            'url':'https://www.facebook.com/marketplace/'+city+'/search/?'+urlencode(
-                {'query':term,'exact':'false','radius':500})}
+            'url':marketplace_search_url(city, term)}
 
 
 def regional_plan(cursor, count=2):

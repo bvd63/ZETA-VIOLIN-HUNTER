@@ -15,12 +15,13 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
-from urllib.parse import urlencode, urlsplit
 
 import httpx
 
 from config import Config
 from database import connect
+from facebook_discovery import item_id as facebook_item_id
+from facebook_regions import marketplace_search_url
 from filters import classify, has_zeta_signal, has_violin_word, has_primary_identity
 from keywords import STRING_VARIANTS, preference_matches
 from scrapers.base import BaseScraper
@@ -30,7 +31,6 @@ log = logging.getLogger(__name__)
 API = "https://api.apify.com/v2"
 TERMINAL = {"SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTED"}
 IDENTIFIER = re.compile(r"^[A-Za-z0-9]+$")
-ITEM = re.compile(r"^/marketplace/item/(\d+)/?$")
 
 
 def _money(value: float) -> int:
@@ -70,17 +70,9 @@ def normalize(row: dict) -> dict:
     # Conflicting individual IDs are withheld rather than picking a winner.
     item_ids = set()
     for field in ('itemUrl', 'listingUrl', 'facebookUrl', 'url'):
-        raw_url = row.get(field)
-        if not isinstance(raw_url, str):
-            continue
-        try:
-            parsed = urlsplit(raw_url)
-            match = ITEM.fullmatch(parsed.path)
-            if (parsed.scheme == 'https' and parsed.hostname in ('facebook.com','www.facebook.com','m.facebook.com')
-                    and not parsed.username and not parsed.password and parsed.port in (None,443) and match):
-                item_ids.add(match.group(1))
-        except ValueError:
-            continue
+        identifier = facebook_item_id(row.get(field))
+        if identifier:
+            item_ids.add(identifier)
     if len(item_ids) != 1:
         return {}
     item_id = next(iter(item_ids))
@@ -185,9 +177,39 @@ def regional_plan(cursor: int) -> list:
     terms = ("zeta violin", "zeta strados", "zeta jazz fusion", "zetta violin") + tuple(
         f"zeta {variant} violin" for variant in STRING_VARIANTS)
     secondary = (regions[cursor % len(regions)], terms[(cursor // len(regions)) % len(terms)])
-    return [{"url": f"https://www.facebook.com/marketplace/{city}/search/?" +
-             urlencode({"query": term, "exact": "false", "radius": 500})}
+    return [{"url": marketplace_search_url(city, term)}
             for city, term in dict.fromkeys((anchor, secondary))]
+
+
+def search_geography(targets, rows):
+    """Count only item rows explicitly attributed to a submitted search URL."""
+    counts = {url: {'item_rows': 0, 'states': {}, 'missing_state': 0} for url in sorted(targets)}
+    identifiers = {url: set() for url in counts}
+    unattributed = invalid = 0
+    for row in rows:
+        listing = normalize(row)
+        if not listing:
+            invalid += 1
+            continue
+        url = row.get('facebookUrl')
+        if not isinstance(url, str) or url not in counts:
+            unattributed += 1
+            continue
+        target = counts[url]
+        target['item_rows'] += 1
+        identifiers[url].add(listing['id'])
+        location = row.get('location')
+        geo = location.get('reverse_geocode') if isinstance(location, dict) else None
+        state = geo.get('state') if isinstance(geo, dict) else None
+        if isinstance(state, str) and state.strip():
+            state = state.strip()[:80]
+            target['states'][state] = target['states'].get(state, 0) + 1
+        else:
+            target['missing_state'] += 1
+    for url, target in counts.items():
+        target['unique_items'] = len(identifiers[url])
+    return {'raw_rows': len(rows), 'unattributed_items': unattributed, 'invalid_rows': invalid,
+            'targets': counts}
 
 
 @contextmanager
@@ -353,16 +375,15 @@ class ApifyFacebookScraper(BaseScraper):
         reservation = self._reserve(phase, cap)
         if not reservation:
             return "", []
-        if phase == 'details':
-            # Persist the expected IDs before POST. An error row or missing
-            # result must not leave an oldest candidate immediately due forever.
-            with store() as conn:
-                conn.executemany('INSERT OR IGNORE INTO apify_batch_targets VALUES (?,?)',
-                                 [(reservation, target['url']) for target in urls])
+        # Keep the submitted URLs when resuming a billed run after restart.
+        with store() as conn:
+            conn.executemany('INSERT OR IGNORE INTO apify_batch_targets VALUES (?,?)',
+                             [(reservation, target['url']) for target in urls])
+            if phase == 'details':
                 conn.executemany('''INSERT INTO apify_item_attempts (url,next_attempt,error) VALUES (?,?,?)
                     ON CONFLICT(url) DO UPDATE SET next_attempt=excluded.next_attempt,error=excluded.error''',
                     [(target['url'], time.time()+18*3600, 'detail POST may be billed; awaiting outcome') for target in urls])
-                conn.commit()
+            conn.commit()
         task = Config.APIFY_DETAILS_TASK_ID if phase == 'details' else Config.APIFY_DISCOVERY_TASK_ID
         if phase in ('discovery','regional'):
             for target in urls:
@@ -380,11 +401,17 @@ class ApifyFacebookScraper(BaseScraper):
         log.info("Apify %s run %s, reserved maximum $%.3f", phase, run_id, cap)
         return reservation, await self.read_run(client, run_id)
 
-    def _consume(self, reservation: str, phase: str, rows: list) -> set:
+    def _consume(self, reservation: str, phase: str, rows: list, *, resumed=False, expired=False) -> set:
         observed = set()
         with store() as conn:
             expected = {row[0] for row in conn.execute('SELECT url FROM apify_batch_targets WHERE reservation=?', (reservation,))}
-            job=conn.execute('SELECT created FROM apify_jobs WHERE id=? AND phase=?',(reservation,phase)).fetchone()
+            job=conn.execute('SELECT created,run_id FROM apify_jobs WHERE id=? AND phase=?',(reservation,phase)).fetchone()
+            if phase in ('discovery', 'regional') and job and job[1] and hasattr(self, '_geography'):
+                report = search_geography(expected, rows)
+                report.update(phase=phase, run_id=job[1],
+                              dataset='expired' if expired else 'resumed' if resumed else 'fresh')
+                self._geography.append(report)
+                log.info('Apify search result geography %s', json.dumps(report, ensure_ascii=False))
             for row in rows:
                 listing = normalize(row)
                 if not listing:
@@ -509,6 +536,7 @@ class ApifyFacebookScraper(BaseScraper):
             log.info("Apify Facebook not configured or disabled; skipping")
             return []
         cutoff = time.time() - Config.APIFY_DETAIL_TTL_HOURS * 3600
+        self._geography = []
         regional_coverage = {'kind':'additional_actor','planned':0,'attempted':0,'state':'not_attempted'}
         discovery_finished = False
         try:
@@ -532,10 +560,10 @@ class ApifyFacebookScraper(BaseScraper):
                         except RuntimeError as exc:
                             if str(exc) not in ("Apify HTTP 404", "Apify HTTP 410"):
                                 raise
-                            self._consume(reservation, phase, [])
+                            self._consume(reservation, phase, [], resumed=True, expired=True)
                             self.failures.append("Apify expired run; reservation retained, results unavailable")
                             continue
-                        self._consume(reservation, phase, rows)
+                        self._consume(reservation, phase, rows, resumed=True)
                 else:
                     reservation, rows = await self._start(client, "discovery", regional_plan(self._cursor), Config.APIFY_DISCOVERY_CAP_USD)
                     if reservation:
@@ -578,11 +606,11 @@ class ApifyFacebookScraper(BaseScraper):
                     regional_coverage.update(state='resuming_existing_run',run_id=run_id)
                     try:
                         rows = await asyncio.wait_for(self.read_run(client,run_id),timeout=25)
-                        self._consume(reservation,phase,rows)
+                        self._consume(reservation,phase,rows,resumed=True)
                         regional_coverage.update(state='existing_dataset_read',raw_rows=len(rows))
                     except Exception as exc:
                         if isinstance(exc,RuntimeError) and str(exc) in ('Apify HTTP 404','Apify HTTP 410'):
-                            self._consume(reservation,phase,[])
+                            self._consume(reservation,phase,[],resumed=True,expired=True)
                             regional_coverage.update(state='expired_output_reservation_retained',error=str(exc))
                         else:
                             regional_coverage.update(state='existing_run_retained',error=type(exc).__name__)
@@ -650,7 +678,7 @@ class ApifyFacebookScraper(BaseScraper):
         except Exception as exc:
             self.failures.append("Apify cache unavailable: " + type(exc).__name__)
         self.coverage_stats = {'cached_verified_details':verified_count,'strong_unverified_candidates':unknown_count,
-                               'additional_regions':regional_coverage}
+                               'additional_regions':regional_coverage, 'search_geography':self._geography}
         log.info("Apify Facebook: %d fetched, %d verified, %d strong unverified candidates; %s",
                  self.fetched,verified_count,unknown_count,self.health_error() or "OK")
         return ready

@@ -104,6 +104,10 @@ class CoverageContractTests(unittest.TestCase):
 
     def test_apify_queries_not_replaced_by_priorities(self):
         for cursor, expected in BASE['apify_samples'].items():
+            # Same physical city, keywords, radius and positions. The historical
+            # Los Angeles slug sent all 20 measured rows to eastern states.
+            expected = [{'url': row['url'].replace('/marketplace/losangeles/', '/marketplace/la/')}
+                        for row in expected]
             self.assertEqual(regional_plan(int(cursor)), expected)
 
     def test_direct_market_queries_preserve_original_dates_languages_and_slots(self):

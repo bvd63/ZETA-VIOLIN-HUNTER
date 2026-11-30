@@ -117,6 +117,58 @@ class FacebookUnknownTests(unittest.IsolatedAsyncioTestCase):
         c=card(14);d=card(14);d['apify_is_live']=False;self.put(c,d,checked=1)
         self.assertEqual(await self.cache_search(),[])
 
+    async def test_current_facebook_hold_reaches_both_reminders_and_outgoing_alerts(self):
+        from alert_receipts import AlertReceipts
+        from offer_verifier import availability_conflict
+        receipts = AlertReceipts()
+        self.addCleanup(receipts.close)
+        live = dict(isLive=True, isSold=False, isPending=False, isHidden=False)
+        future = time.time()+86400
+        for index, flag in enumerate(({'isSold':True}, {'isPending':True}, {'isHidden':True}, {'isLive':False}), 701):
+            c = card(index, **live)
+            self.put(c, c, checked=time.time())
+            url = c['url'].replace('www.facebook.com', 'm.facebook.com:443')+'?ref=search'
+            receipt = receipts.prepare('chat', {'url':url}, 'test')
+            receipts.delivered(receipt, index, now=1000)
+            self.assertTrue(receipts.is_pending(receipt))
+            if index == 701:
+                receipts.push_starting(receipt)
+                receipts.push_sent(receipt, 'b'*30, now=1000)
+            self.consume_fresh('close'+str(index), 'discovery', [dict(itemUrl=c['url'], listingTitle=c['title'], **flag)])
+            self.assertTrue(availability_conflict(c, 'live'))
+            self.assertFalse(receipts.is_pending(receipt))
+            self.assertNotIn(receipt, [row['id'] for row in receipts.claim_due('chat', now=future)])
+            self.assertNotIn(receipt, [row['id'] for row in receipts.claim_push_due('chat', now=future)])
+            if index == 701:
+                active, = receipts.push_active('chat')
+                self.assertTrue(active['review_held'])
+                receipts.push_finished(receipt)
+            self.assertIsNone(receipts.conn.execute('SELECT acknowledged_at FROM alert_receipts WHERE id=?', (receipt,)).fetchone()[0])
+            self.consume_fresh('reopen'+str(index), 'discovery', [dict(itemUrl=c['url'], listingTitle=c['title'], **live)])
+            self.assertFalse(availability_conflict(c, 'live'))
+            self.assertTrue(receipts.is_pending(receipt))
+            self.assertIn(receipt, [row['id'] for row in receipts.claim_due('chat', now=future+1)])
+            self.assertIn(receipt, [row['id'] for row in receipts.claim_push_due('chat', now=future+1)])
+
+    async def test_candidate_only_hold_and_newer_explicit_evidence_bound_to_exact_id(self):
+        from facebook_discovery import availability_hold, item_id
+        c = card(800, isSold=True)
+        self.put(c, card(801, isSold=False), checked=time.time())
+        self.assertTrue(availability_hold(c['url']))
+        self.assertFalse(availability_hold(card(801)['url']))
+        for url in ('https://user@facebook.com/marketplace/item/800/', 'https://facebook.com:8080/marketplace/item/800/',
+                    'https://facebook.com.evil.com/marketplace/item/800/', 'https://[facebook.com', None):
+            self.assertEqual(item_id(url), '')
+            self.assertFalse(availability_hold(url))
+        c['apify_observed_since'] = 50
+        positive = dict(card(800, isSold=False), apify_observed_since=51)
+        self.put(c, positive)
+        self.assertFalse(availability_hold(c['url']))
+        self.put(c, {**positive, 'apify_observed_since':50})
+        self.assertTrue(availability_hold(c['url']))
+        self.put(c, {**positive, 'apify_is_sold':None})
+        self.assertTrue(availability_hold(c['url']))
+
     async def test_fresh_complete_other_product_never_borrows_discovery_identity(self):
         c=card(20);d=card(20,'Yamaha electric violin',isLive=True,isSold=False,isPending=False)
         self.put(c,d,checked=time.time())
