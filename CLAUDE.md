@@ -5,6 +5,8 @@
 
 ## November 30 — second-hand discovery
 
+At 17:47 EET a queued Brave result produced an unconfirmed OfferUp alert for the Las Vegas SV-24. The saved snippets omitted the SOLD badge visible in the indexed primary gallery. The receipt was closed before the first reminder or push. Preserve item-bound OfferUp negatives at notification and reminder time. A title, price or generic sale copy cannot reopen a known sale. Use current InStock evidence tied to the same item. Existing Tavily Basic searches whose selected domains include OfferUp now also read the primary gallery from returned Markdown when present. Raw content is not added to listing descriptions or to the queue.
+
 Cycle 225 rediscovered US Facebook offer 736411569566188 with a locale parameter. Its initial delivery was on October 5. Deduplicate Marketplace deliveries, within-batch alerts and notification receipts by the exact Facebook item ID across mobile/desktop and locale aliases. Retain legacy receipt IDs, acknowledgements, outbox history, separate price-drop events and genuinely different item IDs.
 
 Vinted item 10831194709 was sent in cycle 224 with unknown availability. The public US and UK item pages stream primary data after the generic 500,000-character boundary. For these two markets, use the stock and purchase flags for the same item and its own structured offer. The US control's listing title says Zeta and the brand field says Stentor. Keep it eligible as a candidate and show both facts in alerts. Never infer counterfeit status or suppress another ad from its price or this brand mismatch.

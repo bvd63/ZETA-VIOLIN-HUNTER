@@ -176,6 +176,30 @@ class SearchReservesTests(unittest.TestCase):
         self.assertEqual(read("tavily:cursor"), 8)
         self.assertEqual(used("tavily"), 14)
 
+    def test_tavily_offerup_gallery_survives_generic_result_snippet(self):
+        from offer_verifier import offerup_hold
+        scraper=TavilyScraper()
+        url='https://offerup.com/item/detail/338f1b89-637b-3486-b7df-403439dc131b'
+        other=url[:-1]+'c'
+        heading='Zeta Electric Violin'
+        def handler(request):
+            payload=json.loads(request.content)
+            include='offerup.com' in payload['include_domains']
+            self.assertEqual(payload['include_raw_content'],'markdown' if include else False)
+            item={'title':heading+' for Sale in Las Vegas, NV','url':url,'content':'Original Zeta Violin, model SV-24'}
+            second={**item,'url':other}
+            if include:
+                item['raw_content']='# '+heading+'\n## Sold by\nImage #1\nSOLD\n#### Additional images\n## Description\nOriginal violin'
+                second['raw_content']='# '+heading+'\n## Description\nUsed\n## Related items\nSOLD'
+            return httpx.Response(200,json={'results':[item,second]})
+        with patch('scrapers.search_reserves.plan',return_value=[('Zeta violin',['offerup.com'])]*8):
+            hits=self.run_scraper(scraper,handler)
+        self.assertTrue(offerup_hold(url))
+        self.assertFalse(offerup_hold(other))
+        self.assertEqual(len(hits),2)
+        self.assertTrue(all('raw_content' not in row for row in hits))
+        self.assertEqual(used('tavily'),14)
+
     def test_exa_has_bounded_result_and_content_cost(self):
         calls = []
         def handler(request):

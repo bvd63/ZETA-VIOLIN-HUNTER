@@ -116,7 +116,7 @@ def _reverb_item(url: str) -> bool:
 
 
 def _offerup_item_id(url: str) -> str:
-    if not isinstance(url, str):
+    if not isinstance(url, str) or 'offerup.com' not in url.lower():
         return ''
     try:
         parts = urlsplit(url)
@@ -167,7 +167,15 @@ def index_card_negative(url: str, snippet: str) -> dict:
 def _offerup_title(value: str) -> str:
     title = re.sub(r'\s+', ' ', html.unescape(value)).strip()
     title = re.sub(r'\s+for sale in\s+.+?\s*[-–|]\s*offerup\s*$', '', title, flags=re.I)
+    title = re.sub(r'\s+for sale in\s+[^,]+,\s*[A-Z]{2}$', '', title, flags=re.I)
     return re.sub(r'\s*[-–|]\s*offerup\s*$', '', title, flags=re.I).casefold()
+
+
+def _offerup_stock_bound(url, product, offer):
+    identifier = _offerup_item_id(url)
+    refs = [ref for ref in (product.get('url'), offer.get('url')) if ref is not None]
+    return bool(refs) and all(isinstance(ref, str) and ref.strip()
+                              and _offerup_item_id(urljoin(url, ref)) == identifier for ref in refs)
 
 
 def indexed_closed_reason(listing: dict) -> str:
@@ -206,7 +214,7 @@ def indexed_closed_reason(listing: dict) -> str:
                     break
                 if heading and not re.match(r'^(?:sold by\b|additional images\b)', value, re.I):
                     break
-                if value.casefold() == 'sold' and not heading:
+                if not heading and value.casefold() in ('sold', '**sold**', '__sold__'):
                     return 'OfferUp: textul indexat indică SOLD; verificarea primară actuală este necesară'
         return ''
     if not _reverb_item(url):
@@ -275,13 +283,34 @@ def remember_indexed_closed(listing: dict) -> None:
         write(_indexed_state_key(listing), {'reason': reason, 'observed': time.time()})
 
 
-def saved_indexed_closed_reason(listing: dict) -> str:
+def saved_indexed_closed_reason(listing: dict, conn=None) -> str:
     key = _indexed_state_key(listing)
     if not key:
         return ''
-    from provider_state import read
-    value = read(key, {})
+    if conn is None:
+        from provider_state import read
+        value = read(key, {})
+    else:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='provider_state'").fetchone():
+            return ''
+        row = conn.execute('SELECT value FROM provider_state WHERE key=?', (key,)).fetchone()
+        value = json.loads(row[0]) if row else {}
     return str(value.get('reason') or '') if isinstance(value, dict) else ''
+
+
+def offerup_hold(url, conn=None):
+    return saved_indexed_closed_reason({'url':url}, conn) if _offerup_item_id(url) else ''
+
+
+def _record_offerup_primary(listing, reason, checked):
+    from provider_state import store
+    with store() as conn:
+        conn.execute("""INSERT INTO provider_state(key,value) VALUES (?,?)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value
+            WHERE COALESCE(json_extract(value,'$.observed'),0) < ?
+               OR (json_extract(value,'$.observed') = ? AND ? != '')""",
+            (_indexed_state_key(listing), json.dumps({'reason':reason,'observed':checked}), checked, checked, reason))
+        conn.commit()
 
 
 def primary_closed_reason(soup, host: str, url: str = '') -> str:
@@ -420,6 +449,7 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
         return 'unknown', 'Mercari JP: redirecționare către alt anunț'
     original_offerup = _offerup_item_id(listing.get('url', ''))
     if original_offerup and _offerup_item_id(final_url) != original_offerup:
+        listing['_availability_conflict'] = 'OfferUp: redirecționare către alt anunț'
         return 'unknown', 'OfferUp: redirecționare către alt anunț; necesită reverificare'
     original_reverb = _reverb_item_id(listing.get('url', ''))
     if original_reverb and _reverb_item_id(final_url) != original_reverb:
@@ -434,7 +464,7 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
     # Mercatino includes unrelated, sometimes expired ads in its recommendations.
     # Its actual item and empty-results banners are interpreted in their own DOM below.
     reason = looks_dead(status, listing["url"], final_url,
-                        '' if market or original_mercatino or known_collection_url(final_url) or listing.get('_native_mail') else text)
+                        '' if market or original_offerup or original_mercatino or known_collection_url(final_url) or listing.get('_native_mail') else text)
     # A terminal phrase can coexist with a provider-bound SoldOut payload.
     # Keep the original verdict but capture that stronger evidence first.
     mercari_text_closed = bool(reason and original_mercari and status in (200, 203))
@@ -455,6 +485,12 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
         from vinted_availability import MAX_PAGE_CHARS
         page_limit = MAX_PAGE_CHARS
     soup = BeautifulSoup(text[:page_limit], "lxml")
+    if original_offerup:
+        for tag in soup.select('head link[rel~="canonical"][href], head meta[property="og:url"][content]'):
+            address = urljoin(final_url, tag.get('href') or tag.get('content') or '')
+            if _offerup_item_id(address) != original_offerup:
+                listing['_availability_conflict'] = 'OfferUp: pagina canonică indică alt anunț'
+                return 'unknown', listing['_availability_conflict']
     page_title = soup.title.get_text(' ',strip=True).casefold() if soup.title else ''
     if (page_title in ('just a moment...', 'just a moment', 'access denied', 'security check',
                        'facebook – log in or sign up', 'facebook - log in or sign up', 'log in to facebook')
@@ -513,6 +549,8 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
             return item_state
     closed = primary_closed_reason(soup, host, final_url)
     if closed:
+        if original_offerup:
+            listing['_offerup_sold_badge'] = (closed, checked_at)
         return 'dead', closed
     if host == "craigslist.org" or host.endswith(".craigslist.org"):
         # Estate/garage events can end while the posting still returns HTTP 200.
@@ -572,6 +610,7 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
 
     closed_codes = ('soldout','outofstock','discontinued')
     all_closed = bool(primary_products)
+    offerup_bound = bool(original_offerup)
     mercari_sold = False
     canonical_tag = soup.select_one('head link[rel~="canonical"][href]') if original_mercari else None
     canonical = canonical_tag['href'] if canonical_tag else ''
@@ -586,6 +625,9 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
             offers = []
         all_closed &= bool(offers) and all(isinstance(offer,dict) and not offer.get('offers')
                     and availability_code(offer) in closed_codes for offer in offers)
+        if offerup_bound:
+            offerup_bound = bool(offers) and all(isinstance(offer, dict) and
+                _offerup_stock_bound(final_url, product, offer) for offer in offers)
         if original_mercari and offers and all(isinstance(o, dict) and not o.get('offers')
                 and availability_code(o) == 'soldout'
                 and mercari_binds_stock(final_url, product, o, canonical) for o in offers):
@@ -593,7 +635,12 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
     if all_closed:
         if mercari_sold and type(checked_at) in (int, float):
             listing['_mercari_stock_observation'] = ('sold', checked_at)
-        return 'dead','toate ofertele primare sunt încheiate/indisponibile'
+        closed_reason = 'toate ofertele primare sunt încheiate/indisponibile'
+        if original_offerup and not offerup_bound:
+            return 'unknown', 'OfferUp: stocul închis nu poate fi atribuit acestui anunț'
+        if offerup_bound:
+            listing['_offerup_sold_badge'] = ('OfferUp: ' + closed_reason, checked_at)
+        return 'dead', closed_reason
     if mercari_text_closed:
         return 'dead', reason
     for product in primary_products:
@@ -629,6 +676,9 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
                     return 'unknown', 'condiție nou/folosit neconfirmată; date incomplete sau contradictorii'
                 if availability in ('instock','limitedavailability','preorder') and type(checked_at) in (int,float):
                     listing['_primary_available_at']=checked_at
+                    if original_offerup and availability in ('instock','limitedavailability'):
+                        if _offerup_stock_bound(final_url, product, offer):
+                            listing['_offerup_available_at'] = checked_at
                     if original_mercari and availability in ('instock', 'limitedavailability'):
                         # Matching an H1 alone or a cached price is insufficient
                         # to reopen a previously closed marketplace item.
@@ -686,6 +736,8 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
 
 async def verify_offer(listing: dict, client) -> tuple:
     listing.pop('_availability_conflict', None)
+    listing.pop('_offerup_sold_badge', None)
+    listing.pop('_offerup_available_at', None)
     remember_indexed_closed(listing)
     closed = indexed_closed_reason(listing) or saved_indexed_closed_reason(listing)
     listing.pop('_mercari_stock_observation', None)
@@ -727,7 +779,8 @@ async def verify_offer(listing: dict, client) -> tuple:
             return 'unknown', listing['_availability_conflict']
     if state=='live':
         from listing_feedback import clear_ended_with_primary
-        clear_ended_with_primary(listing.get('url',''),listing.get('_primary_available_at'))
+        stamp = '_offerup_available_at' if _offerup_item_id(listing.get('url')) else '_primary_available_at'
+        clear_ended_with_primary(listing.get('url',''),listing.get(stamp))
     from listing_feedback import ended_reason
     owner_closed=ended_reason(listing.get('url','')) if state in ('unknown','live') else ''
     if owner_closed:
@@ -751,6 +804,27 @@ async def verify_offer(listing: dict, client) -> tuple:
         elif state == 'unknown':
             listing['_availability_conflict'] = ebay_record['reason']
             return state, ebay_record['reason'] + '; ' + reason
+    if _offerup_item_id(listing.get('url', '')):
+        badge = listing.pop('_offerup_sold_badge', None)
+        checked = listing.pop('_offerup_available_at', None)
+        if state == 'dead' and badge:
+            if badge[1] is not None:
+                _record_offerup_primary(listing, *badge)
+            else:
+                # An extraction may have come from a cache. Preserve its negative
+                # as indexed evidence without claiming a new direct observation.
+                from provider_state import write
+                write(_indexed_state_key(listing), {'reason':'Extragere a paginii: '+badge[0],
+                                                     'observed':time.time()})
+        elif state == 'live' and checked:
+            _record_offerup_primary(listing, '', checked)
+        closed = saved_indexed_closed_reason(listing)
+        if closed and state in ('unknown', 'live'):
+            listing['_availability_conflict'] = closed
+            return 'unknown', closed + '; ' + reason
+        if state == 'live' and not checked:
+            return 'unknown', 'OfferUp: anunț identificat, disponibilitate neconfirmată'
+        return state, reason
     if state == 'live' and closed:
         from provider_state import write
         write(_indexed_state_key(listing), {})

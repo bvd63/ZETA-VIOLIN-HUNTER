@@ -45,6 +45,21 @@ class NotificationsTests(unittest.IsolatedAsyncioTestCase):
         self.receipts.delivered(rid, 44, now=1000)
         return rid
 
+    async def test_offerup_sale_observed_after_delivery_stops_both_reminders(self):
+        from offer_verifier import index_card_negative, remember_indexed_closed
+        url='https://offerup.com/item/detail/338f1b89-637b-3486-b7df-403439dc131b'
+        self.listing['url']=url+'?share=1'
+        rid=self.make_receipt()
+        self.assertTrue(self.receipts.is_pending(rid))
+        timers=self.receipts.conn.execute('SELECT next_reminder,push_next_attempt FROM alert_receipts WHERE id=?',(rid,)).fetchone()
+        self.assertTrue(all(due is not None for due in timers))
+        remember_indexed_closed({'url':url,**index_card_negative(url,'SOLD')})
+        self.assertFalse(self.receipts.is_pending(rid))
+        self.assertEqual(self.receipts.claim_due('-123',now=9999999999),[])
+        self.assertEqual(self.receipts.claim_push_due('-123',now=9999999999),[])
+        row=self.receipts.conn.execute('SELECT acknowledged_at,reminder_count,push_attempts FROM alert_receipts WHERE id=?',(rid,)).fetchone()
+        self.assertEqual(tuple(row),(None,0,0))
+
     async def test_facebook_locale_alias_does_not_resend_across_batches_or_restart(self):
         from main import _deliver
         from price_tracker import PriceTracker

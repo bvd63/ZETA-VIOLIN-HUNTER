@@ -1009,8 +1009,38 @@ class QueueFlowTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(availability_conflict(plain,state))
             async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r:httpx.Response(200,text=page))) as client:
                 state,_ = await verify_offer(plain,client)
+            self.assertEqual(state,'unknown')
+            self.assertTrue(availability_conflict(plain,state))
+            self.assertTrue(availability_conflict(plain,'live'))  # old outbox payload
+            product={'@type':'Product','url':url,'name':'Zeta Violin','offers':{
+                '@type':'Offer','url':other['url'],'price':900,'availability':'https://schema.org/InStock'}}
+            def stock_page():
+                return page+'<script type="application/ld+json">'+json.dumps(product)+'</script>'
+            async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r:httpx.Response(200,text=stock_page()))) as client:
+                state,_ = await verify_offer(plain,client)
+                self.assertEqual(state,'unknown')  # another item's inventory
+                product['offers']['url']=url
+                state,_ = await verify_offer(plain,client)
             self.assertEqual(state,'live')
             self.assertFalse(saved_indexed_closed_reason(plain))
+
+    async def test_offerup_gallery_sold_survives_later_network_failure(self):
+        from offer_verifier import verify_offer, offerup_hold
+        url='https://offerup.com/item/detail/338f1b89-637b-3486-b7df-403439dc131b'
+        item={**violin(), 'url':url, 'title':'Zeta Electric Violin'}
+        gallery='<main><h1>Zeta Electric Violin</h1><h2>Sold by</h2><figure><img alt="Image #1"><span>SOLD</span></figure><h4>Additional images</h4><h2>Description</h2></main>'
+        with patch('offer_verifier.public_dns',AsyncMock(return_value=True)), \
+             patch('primary_page_reserve.fresh_primary_page',AsyncMock(return_value=None)):
+            async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r:httpx.Response(200,text=gallery))) as client:
+                self.assertEqual((await verify_offer(item,client))[0],'dead')
+            async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r:httpx.Response(403))) as client:
+                state,reason=await verify_offer({**violin(), 'url':url+'?share=1'},client)
+            self.assertEqual(state,'unknown')
+            self.assertIn('SOLD',reason)
+            self.assertTrue(offerup_hold(url))
+            self.assertFalse(offerup_hold(url[:-1]+'c'))
+            other='<head><link rel="canonical" href="'+url[:-1]+'c"></head>'
+            self.assertEqual(inspect_page(item,other+gallery,200,url)[0],'unknown')
 
     async def test_cached_unknown_sold_outbox_cannot_bypass_the_hold(self):
         from price_tracker import PriceTracker

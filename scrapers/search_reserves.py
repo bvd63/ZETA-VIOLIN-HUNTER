@@ -19,7 +19,7 @@ from keywords import WEB_KEYWORDS, ADDITIONAL_WEB_KEYWORDS, MODEL_CODES, MODEL_N
 from source_policy import is_disabled_source
 from facebook_discovery import queries as facebook_queries
 from http_limits import retry_after_seconds
-from offer_verifier import remember_indexed_closed
+from offer_verifier import _offerup_item_id, remember_indexed_closed
 
 log = logging.getLogger(__name__)
 GROUPS = US_MARKET_GROUPS + AUCTION_GROUPS + SITE_GROUPS
@@ -124,6 +124,11 @@ class ReserveSearch(BaseScraper):
                         if not isinstance(content, str):
                             content = ""
                         remember_indexed_closed({'url':url, 'title':title, 'description':content})
+                        raw = item.get('raw_content')
+                        if isinstance(raw, str) and _offerup_item_id(url):
+                            # A relevance snippet often quotes the instrument description
+                            # while omitting the primary gallery's SOLD badge.
+                            remember_indexed_closed({'url':url, 'title':title, 'description':raw[:24000]})
                         if url in seen:
                             continue
                         seen.add(url)
@@ -181,7 +186,8 @@ class TavilyScraper(ReserveSearch):
 
     def payload(self, query, hosts):
         return {"query": query, "search_depth": "basic", "auto_parameters": False,
-                "max_results": 20, "include_answer": False, "include_raw_content": False,
+                "max_results": 20, "include_answer": False,
+                "include_raw_content": "markdown" if "offerup.com" in hosts else False,
                 "include_domains": hosts, "include_usage": True}
 
 
