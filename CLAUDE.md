@@ -5,6 +5,8 @@
 
 ## November 30 — second-hand discovery
 
+Vinted item 10831194709 was sent in cycle 224 with unknown availability. The public US and UK item pages stream primary data after the generic 500,000-character boundary. For these two markets, use the stock and purchase flags for the same item and its own structured offer. The US control's listing title says Zeta and the brand field says Stentor. Keep it eligible as a candidate and show both facts in alerts. Never infer counterfeit status or suppress another ad from its price or this brand mismatch.
+
 The previous report that Gatineau item 1746088200 was withdrawn was incorrect. Kijiji ships the same withdrawal translation on active listings. Use the same-ID primary listing, offer type, status, description and condition. Removed ads can redirect to a category with an `adRemoved` parameter naming the exact original ID. A redirect to a different item or a page of recommendations does not establish its status. An old translation-only cache entry permits a primary recheck. Search reports distinguish rows from the requested search from other embedded listings.
 
 The 16:54 EET incident involved two original Telegram alerts. Kleinanzeigen item 3556953321 retained its title and price despite `showDeletedVeil: true` in the initialization for that ad ID. Vintage & Rare listing 3f57a383-fa96-41ff-99fb-5c5fadbe4506 retained a product page with a primary SOLD badge, closed listing state and zero stock. Resolve native availability for the requested ID before interpreting generic sale language. Preserve closed or held observations across retries and reminders. An inaccessible page cannot reopen a closed item.

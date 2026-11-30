@@ -439,7 +439,7 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
     # Keep the original verdict but capture that stronger evidence first.
     mercari_text_closed = bool(reason and original_mercari and status in (200, 203))
     if reason and not mercari_text_closed:
-        if market and market[0] == 'Kijiji' and status in (404, 410) and checked_at is not None:
+        if market and market[0] in ('Kijiji', 'Vinted') and status in (404, 410) and checked_at is not None:
             listing['_market_stock_observation'] = ('closed', checked_at)
         return "dead", reason
     if status >= 400:
@@ -450,7 +450,11 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
         return "non_sale", "pagină editorială"
     if ARCHIVE_PATH.search(urlsplit(final_url).path):
         return "dead", "arhivă cu licitații încheiate"
-    soup = BeautifulSoup(text[:500000], "lxml")
+    page_limit = 500000
+    if market and market[0] == 'Vinted':
+        from vinted_availability import MAX_PAGE_CHARS
+        page_limit = MAX_PAGE_CHARS
+    soup = BeautifulSoup(text[:page_limit], "lxml")
     page_title = soup.title.get_text(' ',strip=True).casefold() if soup.title else ''
     if (page_title in ('just a moment...', 'just a moment', 'access denied', 'security check',
                        'facebook – log in or sign up', 'facebook - log in or sign up', 'log in to facebook')
@@ -459,7 +463,7 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
     if market and listing.get('source') == 'search':
         listing.setdefault('_discovery_description', listing.get('description', ''))
         listing['description'] = ''
-    market_status = marketplace_status.inspect(soup, final_url, market, listing) if market else None
+    market_status = marketplace_status.inspect(soup, final_url, market, listing, complete=len(text) <= page_limit) if market else None
     if market_status:
         stock, message = market_status
         if stock == 'non_sale':
@@ -471,6 +475,12 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
         if stock in ('held', 'mismatch'):
             listing['_availability_conflict'] = message
             return 'unknown', message
+    if market and market[0] == 'Vinted':
+        if market_status and market_status[0] == 'live':
+            if checked_at is not None:
+                listing['_primary_available_at'] = checked_at
+            return 'live', market_status[1]
+        return 'unknown', 'Vinted: disponibilitatea ofertei nu a putut fi confirmată'
     if listing.get('_native_mail') or (market and market[0] in ('Kleinanzeigen', 'Kijiji')):
         from native_mail_primary import prepare_page
         native_status = prepare_page(soup, final_url)
@@ -971,6 +981,9 @@ async def _verify_offer(listing: dict, client) -> tuple:
             if response.is_redirect and response.headers.get("location"):
                 from urllib.parse import urljoin
                 destination = urljoin(current, response.headers["location"])
+                if primary_market and primary_market[0] == 'Vinted' and marketplace_status.target(destination) != primary_market:
+                    listing['_availability_conflict'] = 'Vinted: redirecționare către altă ofertă sau altă piață'
+                    return 'unknown', listing['_availability_conflict']
                 if primary_market and primary_market[0] == 'Kijiji':
                     from kijiji_availability import removed_redirect
                     if marketplace_status.target(current) == primary_market and removed_redirect(url, destination):

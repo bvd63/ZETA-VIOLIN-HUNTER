@@ -20,6 +20,10 @@ TELEGRAM_API = "https://api.telegram.org/bot{token}/{method}"
 CAPTION_LIMIT = 1000  # Telegram allows 1024 for captions
 
 
+def candidate_alert(text: str) -> bool:
+    return text.startswith("⚠️🎻 <b>CANDIDAT ZETA")
+
+
 class TelegramNotifier:
     def __init__(self, token: str, chat_id: str):
         self.token = token
@@ -135,7 +139,8 @@ class TelegramNotifier:
             for alert in receipts.claim_due(self.chat_id):
                 if not receipts.is_pending(alert["id"]):
                     continue
-                text = ("🔔🚨 <b>VIOARĂ ZETA — NU AI CONFIRMAT ALERTA</b>\n"
+                subject = "CANDIDAT ZETA" if candidate_alert(alert["text"]) else "VIOARĂ ZETA"
+                text = (f"🔔🚨 <b>{subject} — NU AI CONFIRMAT ALERTA</b>\n"
                         "Apasă «Am văzut» ca să oprești reamintirile.\n"
                         "Disponibilitatea se poate schimba între timp.\n\n" + alert["text"])
                 sent = await self._post("sendMessage", {
@@ -178,13 +183,17 @@ class TelegramNotifier:
         for i, (listing, info) in enumerate(drops, 1):
             title = html.escape(str(listing.get("title", "")))
             url = self._normalize_url(listing.get("url", ""))
+            price_header = ("⚠️🎻 <b>CANDIDAT ZETA — PREȚ REDUS</b>" if listing.get("brand_to_check")
+                            or listing.get("verification") == "unknown" else "🚨📉 <b>VIOARĂ ZETA — PREȚ REDUS</b>")
             lines = [
-                "🚨📉 <b>VIOARĂ ZETA — PREȚ REDUS</b>",
+                price_header,
                 f"<b>{title}</b>",
                 f"💰 <b>{html.escape(str(info.get('old_price', '')))} → {html.escape(str(info.get('new_price', '')))}</b>"
                 f" (−{info.get('drop_pct', 0):.0f}%)",
                 f"🛒 <b>Platform:</b> {html.escape(str(listing.get('platform', '')))}",
             ]
+            if listing.get("brand_to_check"):
+                lines.append("⚠️ Marcă declarată în anunț: " + html.escape(str(listing["brand_to_check"])))
             if url:
                 lines.append(f"🔗 <a href=\"{html.escape(url, quote=True)}\">View Listing</a>")
                 lines.append(url)
@@ -239,12 +248,19 @@ class TelegramNotifier:
         price_context = listing.get("price_context", {}) or {}
 
         safe_url = self._normalize_url(url)
+        heading = "🚨🎻 <b>VIOARĂ ZETA GĂSITĂ!</b>"
+        if listing.get("brand_to_check"):
+            heading = "⚠️🎻 <b>CANDIDAT ZETA — MARCĂ DE VERIFICAT</b>"
+        elif listing.get("verification") == "unknown":
+            heading = "⚠️🎻 <b>CANDIDAT ZETA — DISPONIBILITATE NECONFIRMATĂ</b>"
         lines = [
-            ("⚠️🎻 <b>CANDIDAT ZETA — DISPONIBILITATE NECONFIRMATĂ</b>"
-             if listing.get("verification") == "unknown" else "🚨🎻 <b>VIOARĂ ZETA GĂSITĂ!</b>"),
+            heading,
             f"<b>{html.escape(title[:240])}</b>",
             f"💰 <b>Preț: {html.escape(price)}</b>{self._eur_hint(price_context)}",
         ]
+        if listing.get("brand_to_check"):
+            brand = html.escape(str(listing['brand_to_check']))
+            lines.append(f"⚠️ Textul sugerează Zeta. Marca declarată în anunț este <b>{brand}</b>.")
         if listing.get("verification") == "unknown":
             lines.append("⚠️ Disponibilitate neverificată; verifică pagina înainte de a cumpăra.")
         preferences = preference_matches(listing)

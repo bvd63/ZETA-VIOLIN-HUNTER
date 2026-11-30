@@ -1,7 +1,7 @@
 """First-party stock for supported individual marketplace listings."""
 import json
 import re
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 from native_mail import item_key as mail_item_key
 from provider_state import observed_stock, record_stock
@@ -15,10 +15,21 @@ def target(url):
     if not isinstance(url, str):
         return None
     lower = url.lower()
-    if not any(domain in lower for domain in ('kleinanzeigen.de', 'kijiji.ca', 'vintageandrare.com')):
+    if not any(domain in lower for domain in ('kleinanzeigen.de', 'kijiji.ca', 'vintageandrare.com', 'vinted.')):
         return None
     try:
         parts = urlsplit(url)
+        if 'vinted.' in (parts.hostname or ''):
+            from vinted_availability import MARKETS, ITEM_PATH
+            host = (parts.hostname or '').removeprefix('www.')
+            if (host not in MARKETS or parts.scheme != 'https' or parts.port not in (None, 443)
+                    or parts.username is not None or parts.password is not None):
+                return None
+            path = unquote(parts.path, errors='strict')
+            if path.count('/') != parts.path.count('/'):
+                return None
+            match = ITEM_PATH.fullmatch(path)
+            return ('Vinted', host + ':' + match[1]) if match else None
         if (parts.hostname or '').removeprefix('www.') in ('kleinanzeigen.de', 'm.kleinanzeigen.de', 'kijiji.ca'):
             return mail_item_key(url)
         if (parts.scheme != 'https' or parts.hostname not in ('vintageandrare.com', 'www.vintageandrare.com')
@@ -26,7 +37,7 @@ def target(url):
             return None
         match = VINTAGE_PATH.fullmatch(parts.path)
         return ('Vintage & Rare', match[1].lower()) if match else None
-    except ValueError:
+    except (ValueError, UnicodeError):
         return None
 
 
@@ -142,7 +153,7 @@ def _vintage(soup, identifier, listing, canonical):
     return None
 
 
-def inspect(soup, url, key, listing):
+def inspect(soup, url, key, listing, *, complete=True):
     try:
         canonicals = [urljoin(url, tag[attr]) for selector, attr in
                       (('head link[rel~="canonical"][href]', 'href'), ('head meta[property="og:url"][content]', 'content'))
@@ -151,6 +162,9 @@ def inspect(soup, url, key, listing):
         return 'mismatch', 'Adresă canonică nevalidă'
     if any(target(link) != key for link in canonicals):
         return 'mismatch', 'ID canonic diferit de cel al anunțului'
+    if key[0] == 'Vinted':
+        from vinted_availability import inspect as inspect_vinted
+        return inspect_vinted(soup, key, listing, bool(canonicals), complete)
     if key[0] == 'Kleinanzeigen':
         return _kleinanzeigen(soup, key[1], listing)
     if key[0] == 'Kijiji':

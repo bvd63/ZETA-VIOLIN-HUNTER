@@ -101,9 +101,11 @@ class PushoverNotifier:
                     write("pushover:health", {"error": "bot message reservation limit", "checked": time.time()})
                     break
                 receipts.push_starting(alert["id"])
+                from notifier import candidate_alert
+                subject = "CANDIDAT ZETA" if candidate_alert(alert["text"]) else "VIOARĂ ZETA"
                 text = html.unescape(re.sub(r"<[^>]+>", "", alert["text"]))
                 result = await self.request("POST", "messages.json", {
-                    "user": Config.PUSHOVER_USER_KEY, "title": "VIOARĂ ZETA — confirmă alerta",
+                    "user": Config.PUSHOVER_USER_KEY, "title": subject + " — confirmă alerta",
                     "message": ("Alertă neconfirmată. Disponibilitatea se poate schimba.\n" + text)[:1024],
                     "url": alert["url"] if len(alert["url"]) <= 512 else "",
                     "url_title": "Deschide anunțul", "priority": 2,

@@ -40,6 +40,15 @@ class PushoverTests(unittest.IsolatedAsyncioTestCase):
     def due(self):
         self.receipts.push_immediately(self.rid)
 
+    async def test_candidate_emergency_retains_uncertainty_in_title_and_body(self):
+        self.receipts.prepare("chat", self.listing, '⚠️🎻 <b>CANDIDAT ZETA — MARCĂ DE VERIFICAT</b>\nStentor')
+        self.due()
+        await self.bot.tick("chat")
+        payload = self.bot.request.await_args.args[2]
+        self.assertIn('CANDIDAT ZETA', payload['title'])
+        self.assertIn('Stentor', payload['message'])
+        self.assertEqual(payload['priority'], 2)
+
     async def test_initial_delay_and_immediate_fallback_on_telegram_failure(self):
         await self.bot.tick("chat")
         self.bot.request.assert_not_awaited()
