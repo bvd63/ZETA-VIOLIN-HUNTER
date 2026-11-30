@@ -62,6 +62,14 @@ def connect() -> sqlite3.Connection:
     return conn
 
 
+def delivery_url(url: str) -> str:
+    from facebook_discovery import item_id
+    identifier = item_id(url)
+    if identifier:
+        return 'https://facebook.com/marketplace/item/' + identifier
+    return canonical_url(url)
+
+
 class Database:
     def __init__(self):
         self.conn = connect()
@@ -127,7 +135,7 @@ class Database:
                 prior = self.conn.execute("SELECT auction_end FROM delivered_urls WHERE listing_id=? ORDER BY delivered_at DESC LIMIT 1",
                                           (listing_id,)).fetchone()
                 self.conn.execute("INSERT OR IGNORE INTO delivered_urls (url, listing_id, delivered_at,auction_end) VALUES (?, ?, ?, ?)",
-                                  (canonical_url(url), listing_id, at, prior[0] if prior else ""))
+                                  (delivery_url(url), listing_id, at, prior[0] if prior else ""))
         self.conn.commit()
 
     # --- dedup ---------------------------------------------------------------
@@ -220,7 +228,7 @@ class Database:
             self.conn.commit()
             url = canonical_url(listing.get("url", ""))
             self.conn.execute("INSERT OR REPLACE INTO delivered_urls (url, listing_id, delivered_at, auction_end) VALUES (?, ?, ?, ?)",
-                              (url, listing.get("id", ""), datetime.utcnow().isoformat(), listing.get("auction_end", "")))
+                              (delivery_url(listing.get('url', '')), listing.get("id", ""), datetime.utcnow().isoformat(), listing.get("auction_end", "")))
             self.conn.execute("DELETE FROM pending_alerts WHERE url = ?", (url,))
             self.conn.commit()
         except Exception as e:
@@ -234,9 +242,21 @@ class Database:
             return False
 
     def was_url_alerted(self, url: str, auction_end: str = "") -> bool:
-        canonical = canonical_url(url)
+        canonical = delivery_url(url)
         row = self.conn.execute("SELECT auction_end FROM delivered_urls WHERE url = ?", (canonical,)).fetchone()
         if not row:
+            from facebook_discovery import item_id
+            identifier = item_id(url)
+            if identifier:
+                # Old ledgers can have only a localized/mobile URL and no alerts row.
+                for host in ('facebook.com', 'm.facebook.com', 'web.facebook.com'):
+                    prefix = f'https://{host}/marketplace/item/{identifier}'
+                    aliases = self.conn.execute('SELECT url,auction_end FROM delivered_urls WHERE url>=? AND url<?',
+                                                (prefix, prefix + '@'))
+                    if any(item_id(old) == identifier and not (auction_end and end and end != auction_end)
+                           for old, end in aliases):
+                        return True
+                return False
             # Marketplace emails can use a different slug for the same permanent
             # item ID. Keep historical keys and restrict alias lookups to this host.
             from native_mail import item_key

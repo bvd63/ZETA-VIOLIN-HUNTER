@@ -6,7 +6,7 @@ an alert. Old delivery history is deliberately not imported as unread.
 
 import hashlib
 import time
-from database import canonical_url, connect
+from database import canonical_url, connect, delivery_url
 from config import Config
 
 OPEN_ALERT = 'NOT EXISTS (SELECT 1 FROM operator_alert_closures c WHERE c.receipt_id=alert_receipts.id)'
@@ -102,9 +102,23 @@ class AlertReceipts:
                 'fake':bool(hold_reason(row[0],active_holds(self.conn)))}
 
     def prepare(self, chat_id: str, listing: dict, text: str, event: str = "new") -> str:
-        identity = "|".join((str(chat_id), canonical_url(listing.get("url", "")),
-                             str(listing.get("auction_end", "")), event))
-        receipt_id = hashlib.sha256(identity.encode()).hexdigest()[:24]
+        from facebook_discovery import item_id
+        url = listing.get('url', '')
+        def receipt_key(address):
+            identity = "|".join((str(chat_id), address, str(listing.get("auction_end", "")), event))
+            return hashlib.sha256(identity.encode()).hexdigest()[:24]
+        receipt_id = receipt_key(delivery_url(url))
+        identifier = item_id(url)
+        if identifier:
+            # Buttons, acknowledgements and outstanding Pushover receipts refer
+            # to the original key. Reuse it when a legacy URL matches this event.
+            previous = self.conn.execute('''SELECT id,url FROM alert_receipts
+                WHERE chat_id=? AND instr(url,?)>0 ORDER BY delivered_at IS NULL, created_at''',
+                (str(chat_id), '/marketplace/item/' + identifier))
+            for old_id, old_url in previous:
+                if item_id(old_url) == identifier and old_id in (receipt_id, receipt_key(canonical_url(old_url))):
+                    receipt_id = old_id
+                    break
         now = time.time()
         self.conn.execute("""INSERT INTO alert_receipts (id,chat_id,url,text,created_at,push_next_attempt)
             VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET text=excluded.text""",

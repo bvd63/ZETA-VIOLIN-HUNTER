@@ -1,6 +1,7 @@
 """Offline delivery/acknowledgement/restart regressions. No real Telegram calls."""
 
 import asyncio
+import hashlib
 import os
 from pathlib import Path
 import tempfile
@@ -43,6 +44,56 @@ class NotificationsTests(unittest.IsolatedAsyncioTestCase):
         rid = self.receipts.prepare("-123", self.listing, "🎻 Zeta violin")
         self.receipts.delivered(rid, 44, now=1000)
         return rid
+
+    async def test_facebook_locale_alias_does_not_resend_across_batches_or_restart(self):
+        from main import _deliver
+        from price_tracker import PriceTracker
+        original = 'https://www.facebook.com/marketplace/item/736411569566188/'
+        alias = original.replace('www.', 'm.') + '?locale=fr_CA'
+        other = original.replace('736411569566188', '7364115695661889')
+        item = {**self.listing, 'id':'fb-01', 'platform':'Facebook Marketplace', 'url':original,
+                'verification':'unknown', 'title':'Zeta 2001 Strados Classic Electric Violin'}
+        localized = {**item, 'id':'web-01', 'url':alias}
+        db = database.Database()
+        self.addCleanup(db.close)
+        tracker = PriceTracker()
+        self.addCleanup(tracker.close)
+        self.bot._request = AsyncMock(return_value={'ok':True, 'result':{'message_id':11}})
+        self.assertEqual(await _deliver(self.bot, db, tracker, [item, localized]), 1)
+        self.assertTrue(db.was_url_alerted(alias))
+        self.assertFalse(db.was_url_alerted(other))
+        self.assertEqual(await _deliver(self.bot, db, tracker, [localized]), 0)
+        self.assertEqual(self.bot._request.await_count, 1)
+        # A pre-upgrade ledger can contain only the mobile/localized key.
+        db.conn.execute("DELETE FROM alerts")
+        db.conn.execute("DELETE FROM delivered_urls")
+        db.conn.execute("INSERT INTO delivered_urls VALUES (?,?,?,?)",
+                        (database.canonical_url(alias),'legacy','2026-10-05',''))
+        db.conn.commit()
+        restarted = database.Database()
+        self.addCleanup(restarted.close)
+        self.assertTrue(restarted.was_url_alerted(original))
+        self.assertFalse(restarted.was_url_alerted(other))
+        self.assertEqual(await _deliver(self.bot, restarted, tracker, [item]), 0)
+        self.assertEqual(self.bot._request.await_count, 1)
+
+    def test_existing_facebook_buttons_ack_and_price_events_keep_separate_receipts(self):
+        original = 'https://m.facebook.com/marketplace/item/736411569566188/?locale=fr_CA'
+        plain = 'https://www.facebook.com/marketplace/item/736411569566188/'
+        legacy = hashlib.sha256(('|'.join(('-123',database.canonical_url(original),'','new'))).encode()).hexdigest()[:24]
+        self.receipts.conn.execute('''INSERT INTO alert_receipts
+            (id,chat_id,url,text,created_at,delivered_at,acknowledged_at) VALUES(?,?,?,?,?,?,?)''',
+            (legacy,'-123',original,'old',1,2,3))
+        self.receipts.conn.commit()
+        self.assertEqual(self.receipts.prepare('-123', {'url':plain}, 'new text'), legacy)
+        self.assertFalse(self.receipts.is_pending(legacy))
+        self.assertEqual(self.receipts.conn.execute('SELECT acknowledged_at FROM alert_receipts WHERE id=?',
+                                                   (legacy,)).fetchone()[0], 3)
+        drop = self.receipts.prepare('-123', {'url':plain}, 'falling price', 'price:100')
+        self.assertNotEqual(drop, legacy)
+        self.assertEqual(self.receipts.prepare('-123', {'url':original}, 'falling price', 'price:100'), drop)
+        self.assertNotEqual(self.receipts.prepare('-456', {'url':plain}, 'new text'), legacy)
+        self.assertNotEqual(self.receipts.prepare('-123', {'url':plain, 'auction_end':'2030-01-01'}, 'new'), legacy)
 
     async def test_brand_conflict_stays_visible_on_reminders_and_price_drops(self):
         item = {**self.listing, 'brand_to_check':'Stentor', 'verification':'live'}

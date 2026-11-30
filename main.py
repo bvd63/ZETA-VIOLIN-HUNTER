@@ -471,11 +471,11 @@ async def _verify_delivery_offer(listing: dict, http) -> tuple:
 async def _deliver(notifier: TelegramNotifier, db: Database, price_tracker: PriceTracker, listings: list) -> int:
     """Send listings; mark as seen/alerted ONLY the delivered ones."""
     unique, urls = [], set()
-    from database import canonical_url
+    from database import canonical_url, delivery_url
     from native_mail import item_key
     for listing in listings:
         url = canonical_url(listing.get("url", ""))
-        identity = item_key(url) or url
+        identity = item_key(url) or delivery_url(listing.get('url', ''))
         review = source_review_hold(listing.get('url',''))
         if review:
             if not db.was_url_alerted(listing.get('url',''),listing.get('auction_end','')):

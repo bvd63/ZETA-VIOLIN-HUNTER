@@ -41,7 +41,7 @@ def item_id(url: str) -> str:
         return ''
     try:
         parts = urlsplit(url)
-        if (parts.scheme != 'https' or parts.hostname not in ('facebook.com','www.facebook.com','m.facebook.com')
+        if (parts.scheme != 'https' or parts.hostname not in ('facebook.com','www.facebook.com','m.facebook.com','web.facebook.com')
                 or parts.username is not None or parts.password is not None or parts.port not in (None, 443)):
             return ''
     except ValueError:
