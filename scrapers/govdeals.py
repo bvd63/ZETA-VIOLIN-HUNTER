@@ -20,10 +20,21 @@ from discovery_queue import stage, complete
 log = logging.getLogger(__name__)
 HOME = "https://www.govdeals.com/"
 API = "https://maestro.lqdt1.com"
+GOVDEALS_RX = re.compile(r"^https://(?:(?:www|prod-seo)\.)?(?:govdeals|allsurplus)\.com(?::443)?/(?:[a-z]{2}(?:-[a-z]{2})?/)?asset/(\d+)/(\d+)(?:[/?#]|$)", re.I)
+DISPLAY_HELD = "licitație ascunsă/indisponibilă în detaliile primare; reverificare păstrată"
+AUCTION_ENDED = "licitație încheiată conform detaliilor primare verificate anterior"
 
 
 class IncompleteAuctionDetails(ValueError):
     """A successful but empty public API response is not proof of closure."""
+
+
+class ConflictingAuctionDetails(IncompleteAuctionDetails):
+    """Keep the candidate due until a current response identifies its lot."""
+
+
+class NoContentAuctionDetails(IncompleteAuctionDetails):
+    """HTTP 204 from the official detail route."""
 
 
 def display_unavailable(asset):
@@ -42,16 +53,32 @@ def _display_key(asset_id, account_id, business_id, site_id):
     return f"availability:auction_display:{business_id}:{site_id}:{int(account_id)}:{int(asset_id)}"
 
 
-def display_hold(asset_id, account_id, business_id="GD", site_id=1):
-    """Keep a bound hidden observation through unreadable refreshes; never SOLD."""
+def display_hold(asset_id, account_id, business_id="GD", site_id=1, *, conn=None):
+    """Recover an exact lot's last primary negative after an unreadable refresh."""
     from provider_state import read
     key = _display_key(asset_id, account_id, business_id, site_id)
-    value = read(key, {}) if key else {}
-    if (isinstance(value, dict) and value.get("state") == "held"
+    if not key:
+        return ""
+    if conn is None:
+        value = read(key, {})
+    else:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='provider_state'").fetchone():
+            return ""
+        row = conn.execute("SELECT value FROM provider_state WHERE key=?", (key,)).fetchone()
+        value = json.loads(row[0]) if row else {}
+    if (isinstance(value, dict)
             and type(value.get("checked")) in (int, float)
             and math.isfinite(value["checked"]) and 0 <= value["checked"] <= time.time() + 5):
-        return "licitație ascunsă/indisponibilă în detaliile primare; reverificare păstrată"
+        return {"held": DISPLAY_HELD, "closed": AUCTION_ENDED}.get(value.get("state"), "")
     return ""
+
+
+def auction_hold(url, conn=None):
+    match = GOVDEALS_RX.match(url) if isinstance(url, str) else None
+    if not match:
+        return ""
+    surplus = urlsplit(url).hostname.endswith("allsurplus.com")
+    return display_hold(*match.groups(), "AD" if surplus else "GD", 2 if surplus else 1, conn=conn)
 
 
 def _remember_display(asset, asset_id, account_id, business_id, site_id, checked):
@@ -62,23 +89,33 @@ def _remember_display(asset, asset_id, account_id, business_id, site_id, checked
             or not all(asset.get(k) is not None for k in ("assetId", "accountId"))
             or not _id_equal(asset["assetId"], asset_id) or not _id_equal(asset["accountId"], account_id)):
         return
+    closed = asset_closed_reason(asset)
     held = display_unavailable(asset)
-    visible = (asset.get("assetStatusCd") == "STA" and asset.get("canDisplayAsset") is True
-               and bool(asset.get("assetShortDesc")) and bool(_effective_end(asset, {}))
-               and not asset_closed_reason(asset))
-    if not held and not visible:
+    visible = (asset.get("assetStatusCd") in ("STA", "AUC") and asset.get("canDisplayAsset") is True
+               and bool(asset.get("assetShortDesc")) and bool(_effective_end(asset, {})) and not closed)
+    legacy_live = (asset.get("assetStatusCd") == "AUC" and "canDisplayAsset" not in asset
+                   and bool(asset.get("assetShortDesc")) and bool(_effective_end(asset, {})) and not closed)
+    if not (held or visible or legacy_live or closed):
         return
+    state = "closed" if closed else "held" if held else "visible"
     with store() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT value FROM provider_state WHERE key=?", (key,)).fetchone()
         previous = json.loads(row[0]) if row else {}
         previous_time = previous.get("checked", 0) if isinstance(previous, dict) else 0
-        if type(previous_time) in (int, float) and checked < previous_time:
-            conn.rollback()
-            return
+        prior = previous.get("state") if isinstance(previous, dict) else None
+        rank = {"visible": 0, "held": 1, "closed": 2}
+        if (type(previous_time) in (int, float) and
+                (checked < previous_time or (checked == previous_time and rank.get(prior, -1) >= rank[state]))):
+            return prior == state
+        if (legacy_live and prior == "held") or (held and prior == "closed"):
+            # An incomplete relist never erases a prior closure. Move its
+            # watermark so an older in-flight visibility response cannot reopen it.
+            state = prior
         conn.execute("INSERT OR REPLACE INTO provider_state VALUES (?,?)", (key, json.dumps({
-            "state": "held" if held else "visible", "checked": checked})))
+            "state": state, "checked": checked})))
         conn.commit()
+        return True
 
 
 def auction_end(value: str, *, naive_utc: bool = False) -> str:
@@ -104,7 +141,7 @@ def _validate_identity(asset, expected):
     for key in ("assetId", "accountId"):
         if asset.get(key) is not None and expected.get(key) is not None:
             if not _id_equal(asset[key], expected[key]):
-                raise IncompleteAuctionDetails("auction detail identity mismatch")
+                raise ConflictingAuctionDetails("auction detail identity mismatch")
 
 
 def _effective_end(asset, row):
@@ -187,14 +224,18 @@ class GovDealsClient:
         response = await self.client.post(f"{API}/assets/{asset_id}/{account_id}/false",
             headers=self.headers, json={"businessId": self.business_id, "siteId": self.site_id})
         response.raise_for_status()
-        if response.status_code == 204 or not response.content.strip():
+        if response.status_code == 204:
+            raise NoContentAuctionDetails("HTTP 204 empty auction detail")
+        if not response.content.strip():
             raise IncompleteAuctionDetails(f"HTTP {response.status_code} empty auction detail")
         data = response.json()
         if not isinstance(data, dict) or not data:
             raise IncompleteAuctionDetails("empty auction detail")
         _validate_identity(data, {"assetId": asset_id, "accountId": account_id})
-        if data.get("canDisplayAsset") is True or display_unavailable(data):
-            _remember_display(data, asset_id, account_id, self.business_id, self.site_id, checked)
+        if asset_closed_reason(data) and (data.get("assetId") is None or data.get("accountId") is None):
+            raise ConflictingAuctionDetails("closed response has no matching pair of lot identifiers")
+        if _remember_display(data, asset_id, account_id, self.business_id, self.site_id, checked) is False:
+            raise ConflictingAuctionDetails("a newer primary observation supersedes this response")
         return data
 
 
@@ -306,21 +347,26 @@ class GovDealsScraper(BaseScraper):
             selected, deferred = stage(self.name, candidates, 30)
             self.coverage_stats = {"candidates": len(candidates), "detail_deferred": deferred,
                                    "detail_checked": 0, "detail_unverified": 0,
-                                   "detail_visibility_held": 0,
+                                   "detail_visibility_held": 0, "detail_closed": 0, "detail_http_204": 0,
                                    "query_responses": query_responses}
             for row in selected:
                 try:
                     detail = await api.asset(str(row["assetId"]), str(row["accountId"]))
                     _validate_identity(detail, row)
-                    if (not asset_closed_reason(detail, row) and (display_unavailable(detail)
-                            or display_hold(str(row["assetId"]), str(row["accountId"]), self.business_id, self.site_id))):
+                    held = display_hold(str(row["assetId"]), str(row["accountId"]), self.business_id, self.site_id)
+                    if asset_closed_reason(detail, row) or held == AUCTION_ENDED:
+                        self.coverage_stats["detail_checked"] += 1
+                        self.coverage_stats["detail_closed"] += 1
+                        complete(self.name, row, 10 * 3600)
+                        continue
+                    if display_unavailable(detail) or held:
                         self.coverage_stats["detail_checked"] += 1
                         self.coverage_stats["detail_visibility_held"] += 1
                         complete(self.name, row, 3600)
                         continue
                     listing = parse_asset(detail, row, platform=self.name, host=self.host)
                     self.coverage_stats["detail_checked"] += 1
-                    incomplete = not listing and not asset_closed_reason(detail, row)
+                    incomplete = not listing
                     complete(self.name, row, 3600 if incomplete else 10 * 3600)
                     if incomplete:
                         self.coverage_stats["detail_unverified"] += 1
@@ -330,6 +376,8 @@ class GovDealsScraper(BaseScraper):
                 except Exception as exc:
                     complete(self.name, row, 3600)
                     self.coverage_stats["detail_unverified"] += 1
+                    if isinstance(exc, NoContentAuctionDetails):
+                        self.coverage_stats["detail_http_204"] += 1
                     failure = str(exc) if isinstance(exc, IncompleteAuctionDetails) else type(exc).__name__
                     self.content_failures.append("auction detail " + failure)
                     log.warning("%s detail failed (%s) %s; retained for retry", self.name, failure, row['url'])

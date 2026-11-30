@@ -161,9 +161,9 @@ class AlertReceipts:
         from listing_feedback import ended_reason
         row = self.conn.execute(f"SELECT url FROM alert_receipts WHERE id=? AND acknowledged_at IS NULL AND {OPEN_ALERT}",
                                 (receipt_id,)).fetchone()
-        from mercari_availability import negative as mercari_negative
+        from source_review import market_hold
         return (row is not None and not hold_reason(row[0]) and not ended_reason(row[0], self.conn)
-                and not mercari_negative(row[0], self.conn))
+                and not market_hold(row[0], self.conn))
 
     def claim_due(self, chat_id: str, now: float = None, limit: int = 5) -> list:
         """Short persisted lease prevents concurrent/restarted workers duplicating a batch."""

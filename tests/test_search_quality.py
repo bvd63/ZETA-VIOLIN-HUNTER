@@ -1156,7 +1156,7 @@ class QueueFlowTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await verify_offer(item,None))[0],'unknown')
         with patch('offer_verifier.public_dns',AsyncMock(return_value=True)), \
              patch('scrapers.govdeals.GovDealsClient.initialize',AsyncMock()), \
-             patch('scrapers.govdeals.GovDealsClient.asset',AsyncMock(return_value={'assetStatusCd':'SOLD'})):
+             patch('scrapers.govdeals.GovDealsClient.asset',AsyncMock(return_value={'assetId':370,'accountId':12180,'assetStatusCd':'SOLD'})):
             self.assertEqual((await verify_offer(item,None))[0],'dead')
 
     async def test_auction_verifier_sends_browser_headers_to_both_init_and_asset(self):
@@ -1167,8 +1167,8 @@ class QueueFlowTests(unittest.IsolatedAsyncioTestCase):
             if request.url.path=='/': return httpx.Response(200,text='<script src="/main.fixture.js"></script>')
             if request.url.path=='/main.fixture.js': return httpx.Response(200,text='maestroApiKey:"anonymous-public-fixture"')
             if 'Chrome/' not in request.headers.get('User-Agent',''): return httpx.Response(403)
-            return httpx.Response(200,json={'assetStatusCd':'SOLD'})
-        item={**violin(), 'url':'https://www.govdeals.com/en/asset/370/12180'}
+            return httpx.Response(200,json={'assetId':371, 'accountId':12180, 'assetStatusCd':'SOLD'})
+        item={**violin(), 'url':'https://www.govdeals.com/en/asset/371/12180'}
         with patch('offer_verifier.public_dns',AsyncMock(return_value=True)):
             async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
                 self.assertEqual((await verify_offer(item,client))[0],'dead')

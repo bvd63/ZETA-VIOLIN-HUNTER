@@ -350,11 +350,11 @@ class TelegramNotifier:
         from listing_feedback import active_ended,offer_key
         holds = active_holds()
         ended=active_ended()
-        from mercari_availability import negative as mercari_negative
+        from source_review import market_hold
         active = [r for r in active if offer_key(r.get('url','')) not in ended and not hold_reason(r.get('url',''),holds)
-                  and not mercari_negative(r.get('url', ''))]
+                  and not market_hold(r.get('url', ''))]
         gone = [r for r in gone if offer_key(r.get('url','')) not in ended and not hold_reason(r.get('url',''),holds)
-                and not mercari_negative(r.get('url', ''))]
+                and not market_hold(r.get('url', ''))]
         lines = [f"📰 <b>ZETA VIOLIN HUNTER — rezumat săptămânal</b>",
                  f"🎻 {len(active)} anunț(uri) active, {len(gone)} dispărute în ultimele 2 săptămâni"]
         for r in active[:20]:

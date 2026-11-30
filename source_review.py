@@ -58,6 +58,13 @@ def hold_reason(url: str, holds=None) -> str:
         return source or listing_hold(url,listing_holds(conn))
 
 
+def market_hold(url, conn=None):
+    """Primary availability shared by discovery, delivery and reminder claims."""
+    from mercari_availability import negative
+    from scrapers.govdeals import auction_hold
+    return negative(url, conn) or auction_hold(url, conn)
+
+
 def bind(conn, *, include_ended=False) -> dict:
     """Snapshot for one SQL claim; last-mile checks read current state again."""
     holds = active_holds(conn)
@@ -66,13 +73,12 @@ def bind(conn, *, include_ended=False) -> dict:
     if include_ended:
         from listing_feedback import active_ended
         offers.update({key:'owner marked ended' for key in active_ended(conn)})
-    from mercari_availability import negative as mercari_negative
     def owner_held(url):
         return bool(holds.get(host(url), '') or listing_hold(url, offers))
 
     conn.create_function('owner_review_held', 1, owner_held, deterministic=True)
     conn.create_function('source_review_held', 1,
-        lambda url: int(owner_held(url) or bool(include_ended and mercari_negative(url, conn))))
+        lambda url: int(owner_held(url) or bool(include_ended and market_hold(url, conn))))
     return holds
 
 

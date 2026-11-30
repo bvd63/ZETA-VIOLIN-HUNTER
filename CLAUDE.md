@@ -5,6 +5,8 @@
 
 ## November 30 — second-hand discovery
 
+GovDeals and AllSurplus retain an authoritative end status or elapsed primary deadline across later 204/403 responses. Bind it to both asset and account IDs and to the storefront. A current accessible relisting can reopen the same lot. Hidden status remains distinct from an ended auction. The native per-run counters distinguish closed lots and actual HTTP 204 detail responses. Notification delivery, reminder claims and Pushover cancellation consult the same stored observation.
+
 Mercatino Musicale adds a public search for used violins and violas in Italy. Its site can display hundreds of recommendations after an explicit zero-result message. Only primary result cards and forward pagination belong to the search. Resolve the instrument on the public www host and bind its contact, identity and status to the item ID.
 
 Mercari JP records an outcome for each original keyword. Reverb seller-origin filtering uses the listing location or shop address. Shipping rates describe destinations. Jazz/JV model evidence in a primary description can raise verification priority independently of the model year.

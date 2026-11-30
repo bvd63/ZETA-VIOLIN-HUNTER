@@ -16,7 +16,7 @@ from filters import is_editorial_url, classify
 from liveness import looks_dead, UA, REVERB_ITEM_RX
 from source_policy import is_disabled_source
 
-GOVDEALS_RX = re.compile(r"^https://(?:(?:www|prod-seo)\.)?(?:govdeals|allsurplus)\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?asset/(\d+)/(\d+)(?:[/?#]|$)", re.I)
+from scrapers.govdeals import AUCTION_ENDED, GOVDEALS_RX, auction_hold
 ITEM_PATH = re.compile(r"/(?:item|items|product|products|itm|lot|lots|asset|listing|listings|ad|offer|offers|annuncio|anzeige|jp/auction|auction-lot)/|/l/\d+[-/]|/sale/\d+/\d+/|/lot-[\w-]+|/marketplace/item/|/d/[^/]+/\d+\.html", re.I)
 ARCHIVE_PATH = re.compile(r"/(?:price-result|realized-prices|auction-results|cozio-archive)/", re.I)
 SALE_WORDS = re.compile(r"\b(?:for sale|wts|selling|current bid|minimum bid|place bid|buy now|buy it now|add to cart|make an offer|auction lot|price|prix|preis|à vendre|zu verkaufen|te koop|in vendita)\b", re.I)
@@ -241,8 +241,8 @@ def indexed_closed_reason(listing: dict) -> str:
 
 
 def availability_conflict(listing: dict, state: str) -> bool:
-    from mercari_availability import negative as mercari_negative
-    if state in ('unknown', 'live') and mercari_negative(listing.get('url', '')):
+    from source_review import market_hold
+    if state in ('unknown', 'live') and market_hold(listing.get('url', '')):
         return True
     from listing_feedback import ended_reason
     if state in ('unknown','live') and ended_reason(listing.get('url','')):
@@ -668,14 +668,13 @@ async def verify_offer(listing: dict, client) -> tuple:
     if owner_closed:
         listing['_availability_conflict']=owner_closed
         return 'unknown',owner_closed+'; '+reason
-    gov = GOVDEALS_RX.search(listing.get('url', ''))
-    if gov and state == 'unknown':
-        from scrapers.govdeals import display_hold
-        surplus = (urlsplit(listing['url']).hostname or '').endswith('allsurplus.com')
-        held = display_hold(*gov.groups(), 'AD' if surplus else 'GD', 2 if surplus else 1)
+    if state in ('unknown', 'live'):
+        held = auction_hold(listing.get('url', ''))
+        if held == AUCTION_ENDED:
+            return 'dead', AUCTION_ENDED
         if held:
             listing['_availability_conflict'] = 'GovDeals/AllSurplus: ' + held
-            return state, listing['_availability_conflict'] + '; ' + reason
+            return 'unknown', listing['_availability_conflict'] + '; ' + reason
     from ebay_primary import hold as ebay_hold, target as ebay_target, remember as ebay_remember
     ebay_record = ebay_hold(listing.get('url', ''))
     if ebay_record and ebay_record['state'] == 'held':
@@ -801,7 +800,7 @@ async def _verify_offer(listing: dict, client) -> tuple:
     gov = GOVDEALS_RX.search(url)
     if gov:
         from scrapers.govdeals import (GovDealsClient, parse_asset, asset_closed_reason,
-                                      IncompleteAuctionDetails, display_unavailable, display_hold)
+                                      IncompleteAuctionDetails, ConflictingAuctionDetails, display_unavailable, display_hold)
         try:
             is_surplus = (urlsplit(url).hostname or "").endswith("allsurplus.com")
             api = GovDealsClient(client, "AD" if is_surplus else "GD", 2 if is_surplus else 1)
@@ -824,6 +823,9 @@ async def _verify_offer(listing: dict, client) -> tuple:
             listing["_primary_content_checked"] = True
             listing['_primary_available_at']=checked_started
             return "live", "GovDeals: licitație activă verificată prin API"
+        except ConflictingAuctionDetails as exc:
+            listing['_availability_conflict'] = str(exc)
+            return 'unknown', 'GovDeals/AllSurplus: ' + str(exc)
         except IncompleteAuctionDetails:
             return 'unknown', 'GovDeals: API răspunde fără detaliile lotului; necesită reverificare'
         except Exception:

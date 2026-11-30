@@ -269,6 +269,78 @@ class DisplayVisibilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(availability_conflict(item, result[0]))
         self.assertFalse(display_hold('42', '32464'))
 
+    async def test_bound_closure_survives_empty_refresh_and_allows_a_verified_relisting(self):
+        from offer_verifier import availability_conflict
+        from scrapers.govdeals import auction_hold
+        for domain in ('govdeals.com', 'allsurplus.com'):
+            url = 'https://www.' + domain + '/en/asset/42/32464'
+            live = {**self.asset, 'canDisplayAsset':True}
+            for closed in ({**live, 'assetStatusCd':'SOA'},
+                           {**live, 'assetAuctionEndDate':(datetime.now(timezone.utc)-timedelta(days=1)).isoformat()}):
+                _, verdict = await self.verify(closed, url=url)
+                self.assertEqual(verdict[0], 'dead')
+                self.assertTrue(auction_hold('https://PROD-SEO.' + domain.upper() + ':443/fr/asset/42/32464'))
+                for other in (url.replace('/42/', '/43/'), url.replace('/32464', '/9'),
+                              url.replace(domain, domain + '.example')):
+                    self.assertFalse(auction_hold(other))
+                for status in (204, 403):
+                    row, verdict = await self.verify(status=status, url=url)
+                    self.assertEqual(verdict[0], 'dead')
+                    self.assertTrue(availability_conflict(row, 'unknown'))
+                _, verdict = await self.verify(live, url=url)
+                self.assertEqual(verdict[0], 'live')
+                self.assertFalse(auction_hold(url))
+
+    async def test_unbound_closure_stays_due_without_creating_a_permanent_negative(self):
+        from offer_verifier import availability_conflict
+        for identity in ({}, {'accountId':32464}, {'assetId':43, 'accountId':32464}):
+            row, verdict = await self.verify({'assetStatusCd':'SOLD', **identity})
+            self.assertEqual(verdict[0], 'unknown')
+            self.assertTrue(availability_conflict(row, verdict[0]))
+            self.assertFalse(display_hold('42', '32464'))
+        row, verdict = await self.verify(status=204)
+        self.assertFalse(availability_conflict(row, verdict[0]))
+
+    async def test_old_or_simultaneous_responses_do_not_clear_a_newer_primary_closure(self):
+        now = time.time()
+        live = {**self.asset, 'canDisplayAsset':True}
+        closed = {**live, 'assetStatusCd':'SOLD'}
+        def observe(asset, checked):
+            return _remember_display(asset, '42','32464','GD',1,checked)
+        observe(closed, now)
+        for offset in (-1, 0):
+            self.assertIs(observe(live, now + offset), False)
+        observe(self.asset, now + .1)
+        self.assertIs(observe(live, now + .05), False)
+        self.assertIn('încheiată', display_hold('42','32464'))
+        observe(live, now + .2)
+        self.assertIs(observe(closed, now + .15), False)
+        self.assertFalse(display_hold('42','32464'))
+
+    async def test_outgoing_auction_alert_pauses_by_site_and_lot_without_acknowledging(self):
+        from alert_receipts import AlertReceipts
+        receipts = AlertReceipts()
+        self.addCleanup(receipts.close)
+        target = receipts.prepare('chat', {'url':self.url}, 'test')
+        other = receipts.prepare('chat', {'url':self.url.replace('govdeals','allsurplus')}, 'test')
+        for receipt in (target, other):
+            receipts.delivered(receipt, 1, now=1000)
+        receipts.push_starting(target)
+        receipts.push_sent(target, 'a' * 30, now=1000)
+        await self.verify({**self.asset, 'assetStatusCd':'SOLD'})
+        self.assertFalse(receipts.is_pending(target))
+        self.assertTrue(receipts.is_pending(other))
+        future = time.time()+86400
+        self.assertEqual([row['id'] for row in receipts.claim_due('chat', now=future)], [other])
+        self.assertNotIn(target, [row['id'] for row in receipts.claim_push_due('chat', now=future)])
+        self.assertTrue(receipts.push_active('chat')[0]['review_held'])
+        receipts.push_finished(target)
+        self.assertIsNone(receipts.conn.execute('SELECT acknowledged_at FROM alert_receipts WHERE id=?',(target,)).fetchone()[0])
+        await self.verify({**self.asset, 'canDisplayAsset':True})
+        self.assertTrue(receipts.is_pending(target))
+        self.assertIn(target, [row['id'] for row in receipts.claim_due('chat', now=future+1)])
+        self.assertIn(target, [row['id'] for row in receipts.claim_push_due('chat', now=future+1)])
+
     async def test_bound_identity_business_and_restart_do_not_share_an_unrelated_hold(self):
         await self.verify(self.asset)
         self.assertTrue(display_hold('42', '32464'))  # A fresh DB connection reads durable state.
