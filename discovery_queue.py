@@ -49,8 +49,7 @@ class DiscoveryQueue:
 
     def claim(self, limit: int, now: float = None) -> list:
         now = time.time() if now is None else now
-        from source_review import active_holds, hold_reason
-        holds = active_holds()
+        from source_review import bind
         self.conn.execute("BEGIN IMMEDIATE")
         try:
             if self.namespace.startswith('search:'):
@@ -76,20 +75,45 @@ class DiscoveryQueue:
             self.conn.executemany("UPDATE discovery_queue SET next_attempt=? WHERE namespace=? AND key=?",
                                   [(253402300799, self.namespace, key) for key in disabled])
             # Retain quarantined work without consuming other sources' claims.
-            if holds:
-                held = [key for (key,) in self.conn.execute(
-                    'SELECT key FROM discovery_queue WHERE namespace=? AND next_attempt<=?',
-                    (self.namespace,now)) if hold_reason(key,holds)]
-                self.conn.executemany('UPDATE discovery_queue SET next_attempt=? WHERE namespace=? AND key=?',
-                                     [(now+3600,self.namespace,key) for key in held])
+            bind(self.conn)
+            self.conn.execute("""UPDATE discovery_queue SET next_attempt=?
+                WHERE namespace=? AND next_attempt<=? AND owner_review_held(key)""",
+                (now+3600,self.namespace,now))
             oldest = max(1, limit // 4) if limit > 0 else 0
             rows = self.conn.execute("""SELECT key,payload FROM discovery_queue
                 WHERE namespace=? AND next_attempt<=? ORDER BY next_attempt,created LIMIT ?""",
                 (self.namespace, now, oldest)).fetchall()
-            keys = [row[0] for row in rows]
+            keys = {row[0] for row in rows}
+            if self.namespace.startswith('search:') and limit >= 4:
+                # Artist biographies and catalog pages can also have the highest
+                # preference rank. Give concrete, untried offers a first read.
+                from native_candidates import first_offer_check
+                from offer_verifier import saved_indexed_closed_reason
+                has_events = self.conn.execute("SELECT 1 FROM sqlite_master WHERE name='candidate_events'").fetchone()
+                first_reads = self.conn.execute("""SELECT key,payload FROM discovery_queue
+                    WHERE namespace=? AND next_attempt<=? AND attempts=0 AND priority IN (0,1)
+                    ORDER BY priority,next_attempt,created,key""", (self.namespace, now))
+                reserved = limit // 4
+                for key, payload in first_reads:
+                    if key in keys:
+                        continue
+                    try:
+                        item = json.loads(payload)
+                    except (ValueError, TypeError):
+                        continue
+                    if not first_offer_check(item) or saved_indexed_closed_reason(item, self.conn):
+                        continue
+                    if has_events and self.conn.execute("""SELECT 1 FROM candidate_events
+                        WHERE url=? AND stage IN ('live','dead','non_sale','delivered') LIMIT 1""",(key,)).fetchone():
+                        continue
+                    rows.append((key, payload))
+                    keys.add(key)
+                    reserved -= 1
+                    if not reserved:
+                        break
             other = self.conn.execute("""SELECT key,payload FROM discovery_queue
                 WHERE namespace=? AND next_attempt<=? ORDER BY priority,next_attempt,created LIMIT ?""",
-                (self.namespace, now, limit + oldest)).fetchall()
+                (self.namespace, now, limit)).fetchall()
             rows += [row for row in other if row[0] not in keys][:max(0, limit - len(rows))]
             self.conn.executemany("""UPDATE discovery_queue SET next_attempt=?,attempts=attempts+1
                 WHERE namespace=? AND key=?""", [(now + 1200, self.namespace, row[0]) for row in rows])

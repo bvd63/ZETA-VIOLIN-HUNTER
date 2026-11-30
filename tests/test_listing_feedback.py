@@ -46,6 +46,20 @@ class FeedbackTests(unittest.IsolatedAsyncioTestCase):
                     'https://reverb.com.evil.example/item/123', 'https://reverb.com:444/item/123'):
             self.assertEqual(hold_reason(url),'',url)
 
+    def test_fake_offer_preserves_queue_capacity_without_a_domain_quarantine(self):
+        from discovery_queue import DiscoveryQueue
+        import time
+        self.receipts.feedback(self.rid,'owner','fake')
+        other = {'url':'https://reverb.com/item/124-zeta-jv5','title':'Zeta JV5'}
+        with DiscoveryQueue('search:feedback') as queue:
+            queue.put([self.item,other])
+            with patch('listing_feedback.connect', side_effect=AssertionError('unexpected per-row DB connection')):
+                self.assertEqual(queue.claim(1),[other])
+            attempts, next_attempt=queue.conn.execute(
+                "SELECT attempts,next_attempt FROM discovery_queue WHERE key='https://reverb.com/item/123'").fetchone()
+            self.assertEqual(attempts,0)
+            self.assertGreater(next_attempt,time.time())
+
     def test_facebook_identity_aliases_and_foreign_hosts(self):
         urls = ('https://facebook.com/marketplace/item/456/',
                 'https://www.facebook.com/marketplace/item/456?ref=search',

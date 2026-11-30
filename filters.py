@@ -109,6 +109,7 @@ OTHER_PRODUCT_RX = _rx([
     "stroller", "pushchair", "pram", "bicycle", "mountain bike", "motorcycle", "motorbike",
 ])
 DESIGN_BRAND_RX = _rx(["studio zeta", "zeta studio"])
+VIOLIN_ART_RX = re.compile(r"\b(?:violin|fiddle)\s+(?:sculptures?|figurines?|statuettes?)\b", re.I)
 PREAMP_TERMS = ["preamp", "preamplifier", "préampli", "preampli", "préamplificateur",
                 "preamplificateur", "vorverstärker", "preamplificatore",
                 "preamplificador", "voorversterker"]
@@ -300,6 +301,14 @@ def has_primary_identity(listing: dict) -> bool:
 
 
 def sells_other_product(title: str, description: str, metadata: dict) -> bool:
+    if VIOLIN_ART_RX.search(title):
+        # "Modernist" is both a Zeta model and an art style. Keep bundles
+        # with an independently identified instrument in the title or body.
+        sentences = [title, *re.split(r"[;\n]|(?<=[.!?])\s+", description)]
+        if not any(part.strip() and not re.search(r"\b(?:sculptures?|figurines?|statuettes?)\b", part, re.I)
+                   and is_zeta_violin(part, **metadata)
+                   for sentence in sentences for part in CASE_BUNDLE_RX.split(sentence)):
+            return True
     if not (OTHER_PRODUCT_RX.search(title) or DESIGN_BRAND_RX.search(title)
             or DESIGN_BRAND_RX.search(str(metadata.get("brand") or ""))):
         return False

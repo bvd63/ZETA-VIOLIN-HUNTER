@@ -96,6 +96,50 @@ def gardiner_sale_date(soup):
     return None
 
 
+def gardiner_lot_key(url):
+    if not isinstance(url, str) or 'musicalinstrument-auctions.co.uk' not in url.lower():
+        return ''
+    try:
+        parts = urlsplit(url)
+        if (parts.scheme not in ('http', 'https') or parts.username is not None or parts.password is not None
+                or parts.port not in (None, 80, 443) or parts.hostname not in
+                ('www.musicalinstrument-auctions.co.uk', 'musicalinstrument-auctions.co.uk')):
+            return ''
+    except ValueError:
+        return ''
+    match = re.fullmatch(r'/sale/([1-9]\d*)/([1-9]\d*)/[^/]+/?', parts.path)
+    return ':'.join(match.groups()) if match else ''
+
+
+def _gardiner_indexed_sale(listing, key):
+    title = ' '.join(str(listing.get('title') or '').split()).casefold()
+    lot = key.split(':')[1]
+    for field in ('_discovery_description', 'description'):
+        content = str(listing.get(field) or '').strip()
+        if not re.match(r'^Sold For:[ \t]*£\d[\d,]*(?:\.\d{2})?\s+'
+                        r'(?:### Contact Form\s+)*# Auction Details\s+Sale Date:', content, re.I):
+            continue
+        headings = re.findall(r'(?m)(?:^|\[\.\.\.\] )# (\d+) :: ([^\r\n]+)', content)
+        if len(headings) != 1 or headings[0][0] != lot or ' '.join(headings[0][1].split()).casefold() != title:
+            continue
+        # Two independent parts of the auctioneer's lot page identify this lot.
+        # Search-card prices or a neighbouring auction result cannot bind it.
+        dates = re.findall(r'(?im)^Sale Date:[ \t]*([^\r\n]+)', content)
+        if len(dates) != 1:
+            continue
+        date = dates[0].strip()
+        detail = re.search(r'(?im)^Lot Number (\d+)\. (.+?)\. Auctioned at [^\r\n]+? on ([^\r\n]+)$', content)
+        if (detail and detail[1] == lot and ' '.join(detail[2].split()).casefold() == title
+                and detail[3].strip().casefold() == date.casefold()):
+            try:
+                day = datetime.strptime(re.sub(r'(?<=\d)(st|nd|rd|th)\b', '', date, flags=re.I), '%d %B %Y').date()
+            except ValueError:
+                continue
+            if day < datetime.now(ZoneInfo('Europe/London')).date():
+                return 'Gardiner Houlgate: rezultatul indexat indică adjudecarea lotului la o dată trecută'
+    return ''
+
+
 def _reverb_item_id(url: str) -> str:
     if not isinstance(url, str):
         return ''
@@ -180,7 +224,7 @@ def _offerup_stock_bound(url, product, offer):
 
 
 def indexed_closed_reason(listing: dict) -> str:
-    """A title-bound extracted Reverb status is negative evidence, not live stock.
+    """A title-bound extracted status supplies negative evidence about an item.
 
     This is deliberately narrower than searching descriptions for 'sold'. A
     markdown primary heading and a standalone status before the description,
@@ -188,6 +232,9 @@ def indexed_closed_reason(listing: dict) -> str:
     current primary check can supersede this index.
     """
     url = listing.get('url', '')
+    lot = gardiner_lot_key(url)
+    if lot:
+        return _gardiner_indexed_sale(listing, lot)
     offerup_id = _offerup_item_id(url)
     if offerup_id:
         bound_url = listing.get('_indexed_availability_url')
@@ -267,6 +314,8 @@ def availability_conflict(listing: dict, state: str) -> bool:
     from listing_feedback import ended_reason
     if state in ('unknown','live') and ended_reason(listing.get('url','')):
         return True
+    if state == 'live' and gardiner_lot_key(listing.get('url')) and saved_indexed_closed_reason(listing):
+        return True
     if state == 'unknown' and (listing.get('_availability_conflict')
             or indexed_closed_reason(listing) or saved_indexed_closed_reason(listing)):
         return True
@@ -279,6 +328,9 @@ def availability_conflict(listing: dict, state: str) -> bool:
 
 
 def _indexed_state_key(listing: dict) -> str:
+    lot = gardiner_lot_key(listing.get('url'))
+    if lot:
+        return 'availability:indexed_closed:gardiner:' + lot
     item_id = _reverb_item_id(listing.get('url', ''))
     if item_id:
         return 'availability:indexed_closed:reverb:' + item_id
@@ -435,6 +487,10 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
     """(state, reason). live/dead/non_sale/unknown; enrich only listing content."""
     from collection_pages import known_collection_url, mercatino_item_id
     market = marketplace_status.target(listing.get('url', ''))
+    lot = gardiner_lot_key(listing.get('url'))
+    if lot and gardiner_lot_key(final_url) != lot:
+        listing['_availability_conflict'] = 'Gardiner Houlgate: redirecționare către alt lot'
+        return 'unknown', listing['_availability_conflict']
     if market and marketplace_status.target(final_url) != market:
         if market[0] == 'Kijiji':
             from kijiji_availability import removed_redirect
@@ -749,6 +805,8 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
         date = gardiner_sale_date(scoped)
         if date and date >= datetime.now(ZoneInfo('Europe/London')).date() and re.search(r'Estimate:\s*£\s*\d',body,re.I):
             listing['auction'], listing['auction_sale_date'] = True, date.isoformat()
+            if checked_at is not None and lot:
+                listing['_gardiner_reopened'] = lot
             return 'live', 'Gardiner Houlgate: lot publicat într-o licitație viitoare; ora închiderii neconfirmată'
     if SALE_WORDS.search(body) or (host.removeprefix('www.') == 'thomann.de' and item_page
                                   and re.search(r'\bBiete\b', body)):
@@ -763,6 +821,7 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
 
 
 async def verify_offer(listing: dict, client) -> tuple:
+    listing.pop('_gardiner_reopened', None)
     listing.pop('_availability_conflict', None)
     listing.pop('_offerup_sold_badge', None)
     listing.pop('_offerup_available_at', None)
@@ -854,6 +913,9 @@ async def verify_offer(listing: dict, client) -> tuple:
         if state == 'live' and not checked:
             return 'unknown', 'OfferUp: anunț identificat, disponibilitate neconfirmată'
         return state, reason
+    if state == 'live' and closed and gardiner_lot_key(listing.get('url')) and not listing.pop('_gardiner_reopened', None):
+        listing['_availability_conflict'] = closed
+        return 'unknown', closed + '; ' + reason
     if state == 'live' and closed:
         from provider_state import write
         write(_indexed_state_key(listing), {})

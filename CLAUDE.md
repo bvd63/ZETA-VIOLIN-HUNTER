@@ -5,6 +5,17 @@
 
 ## November 30 — second-hand discovery
 
+In each web detail batch of at least four, one quarter of slots remains for the oldest due pages.
+Up to another quarter gives a first read to identified, individual offers. A concert biography
+can mention the owner's favourite model, so preference alone cannot decide every slot.
+Already checked or closed offers stay in their ordinary retry schedule. No new search
+requests are added. A listing marked FAKE by the owner is held even when its host is trusted.
+
+Gardiner lot 3457 in sale 75 was indexed with a £3,400 hammer price and a June 12 sale date.
+Preserve this evidence across providers when the extracted page identifies the same lot
+and title in both its heading and auction record. A blocked page or a generic price
+cannot reopen it. A current, identified lot page with a forthcoming sale can.
+
 In scheduled cycle 235 the two completed Facebook Actor runs initially reported zero cost. A later authenticated metadata read reported $0.062 for discovery and $0.0124 for details. Keep each original reservation until a positive amount arrives or two terminal zero readings agree at least six hours apart. Six hours is a local accounting interval. The GET-only reconciliation revisits recent jobs across calendar-month boundaries and backs off after missing receipts. A missing receipt keeps its reservation.
 
 Serper starts queries for up to 180 seconds. A POST already started near the

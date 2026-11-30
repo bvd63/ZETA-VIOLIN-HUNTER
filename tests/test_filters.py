@@ -44,6 +44,11 @@ CONDITION_CASES = [
 
 # (title, description, expected reason or "" for accept)
 CASES = [
+    ('Modernist Bronze Violin Sculpture – Salvador Dali Style', 'This bronze sculpture transforms the classical violin into a surreal, modernist form.', 'noise'),
+    ('Modernist electric violin', 'Sculptural body, used for concerts.', ''),
+    ('Zeta JV5 violin with bronze violin sculpture', '', ''),
+    ('Bronze violin sculpture and Zeta Strados violin', '', ''),
+    ('Modernist bronze violin sculpture', 'Mixed lot. Includes a Zeta five-string violon.', ''),
     # --- must PASS (real Zeta violins with sales copy that used to trigger substring bugs)
     ("Zeta Strados Electric Violin 4-string w/ hard shell case", "Comes with original hardshell case.", ""),
     ("Zeta Jazz Fusion 5 string electric violin", "Sold as is, no returns. Great condition.", ""),

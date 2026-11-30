@@ -35,3 +35,25 @@ def detail_priority(listing: dict) -> int:
             or str(listing.get('title') or '').strip().casefold() in ('zeta','zetta','zeta music')):
         return 1
     return 2
+
+
+def first_offer_check(listing: dict) -> bool:
+    """Reserve a first page read for a specific offer with recognizable identity."""
+    from filters import classify
+    from offer_verifier import _reverb_item_id, is_item_url, indexed_closed_reason
+    if not isinstance(listing, dict):
+        return False
+    title = str(listing.get('title') or '')
+    if title.endswith(' | Reverb') and _reverb_item_id(listing.get('url')):
+        listing = {**listing, 'title': title.removesuffix(' | Reverb')}
+    identity = ' '.join(str(listing.get(k) or '') for k in ('title', 'brand', 'model'))
+    if not has_zeta_signal(identity) or not has_primary_identity(listing):
+        return False
+    url = listing.get('url')
+    if not isinstance(url, str):
+        return False
+    try:
+        return ((listing.get('_direct_item_candidate') is True or is_item_url(url))
+                and not classify(listing) and not indexed_closed_reason(listing))
+    except ValueError:
+        return False

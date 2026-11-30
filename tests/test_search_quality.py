@@ -604,6 +604,39 @@ class QualityTests(unittest.TestCase):
         self.assertNotIn('auction_end',item)  # never invent a precise close time
         self.assertEqual(inspect_page({**violin(),'url':url},page.replace('2026','2024'),200,url)[0],'dead')
 
+    def test_gardiner_indexed_hammer_price_stays_with_its_sale_and_lot(self):
+        from offer_verifier import (availability_conflict, indexed_closed_reason,
+                                    saved_indexed_closed_reason, verify_offer)
+        url = 'https://www.musicalinstrument-auctions.co.uk/sale/75/3457/Rare-four-string'
+        title = 'Rare four string Zeta electric violin with cream finish, bow, case'
+        text = (f'Sold For: £3400.00\n\n### Contact Form\n\n# Auction Details\n'
+                f'Sale Date: 12th June 2026  \nSale Name: Musical Instruments [...] # 3457 :: {title}\n\n'
+                f'Lot Number 3457. {title}. Auctioned at Musical Instruments on 12th June 2026')
+        item = {**violin(), 'url':url, 'title':title, 'description':text}
+        self.assertTrue(indexed_closed_reason(item))
+        for before, after in (('Sold For:', 'Estimate:'), ('Auction Details', 'Related results'),
+                              ('# 3457 ::', '# 3458 ::'), ('Lot Number 3457', 'Lot Number 2222'),
+                              ('3457 :: Rare', '3457 :: Another'), ('12th June 2026', '12th June 2099')):
+            with self.subTest(change=after):
+                self.assertFalse(indexed_closed_reason({**item, 'description':text.replace(before, after)}))
+        self.assertFalse(indexed_closed_reason({**item, 'url':url.replace('.co.uk', '.co.uk.example')}))
+        self.assertFalse(indexed_closed_reason({**item, 'description':text+'\n# 3458 :: Another lot'}))
+        with patch('offer_verifier._verify_offer', new=AsyncMock(return_value=('unknown', 'HTTP 403'))):
+            self.assertEqual(asyncio.run(verify_offer(item, None))[0], 'unknown')
+        later = {**violin(), 'url':url, 'title':title, 'description':''}
+        self.assertTrue(availability_conflict(later, 'unknown'))
+        self.assertTrue(availability_conflict(later, 'live'))
+        self.assertFalse(saved_indexed_closed_reason({**later, 'url':url.replace('/75/', '/76/')}))
+        with patch('offer_verifier._verify_offer', new=AsyncMock(return_value=('live', 'price on page'))):
+            self.assertEqual(asyncio.run(verify_offer(later, None))[0], 'unknown')
+        reopened = f'<main><h1>{title}</h1><p>Estimate: £3500</p><p>Sale Date: 12th June 2099</p></main>'
+        self.assertEqual(inspect_page(later.copy(), reopened, 200, url.replace('/75/', '/76/'), checked_at=1)[0], 'unknown')
+        async def primary(listing, client):
+            return inspect_page(listing, reopened, 200, url, checked_at=time.time())
+        with patch('offer_verifier._verify_offer', side_effect=primary):
+            self.assertEqual(asyncio.run(verify_offer(later, None))[0], 'live')
+        self.assertFalse(saved_indexed_closed_reason(later))
+
     def test_auxiliary_cycle_cannot_mask_missed_scheduled_readiness(self):
         from status_tracker import StatusTracker
         from operations import readiness

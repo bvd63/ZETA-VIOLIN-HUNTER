@@ -231,6 +231,41 @@ class NativeRecallTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(queue.conn.execute('SELECT count(*) FROM discovery_queue WHERE namespace=?',
                                                (namespace,)).fetchone()[0], 81)
 
+    async def test_first_reads_share_web_slots_with_artist_pages_and_oldest_leads(self):
+        namespace = 'search:real-offer-first-check'
+        bio = [{'url':f'https://example.com/artist/ponty-{i}', 'title':'Jean-Luc Ponty biography',
+                '_discovery_priority':0} for i in range(20)]
+        offers = [{'url':f'https://example.com/item/violin-{i}', 'title':'Zeta Strados violon',
+                   '_discovery_priority':1} for i in range(5)]
+        delivered = dict(offers[0],url='https://example.com/item/delivered',_discovery_priority=3)
+        leased = dict(offers[0],url='https://example.com/item/leased')
+        recheck = dict(offers[0],url='https://example.com/item/recheck')
+        sculpture = dict(offers[0],url='https://example.com/item/bronze',title='Modernist Bronze Violin Sculpture')
+        closed = dict(offers[0],url='https://reverb.com/item/888888-old-violin')
+        previously_verified = dict(offers[0],url='https://example.com/item/other-source-verified')
+        from provider_state import write
+        from candidate_audit import record_candidate
+        write('availability:indexed_closed:reverb:888888', {'reason':'Reverb primary SOLD'})
+        record_candidate(previously_verified,'live','previous verified page')
+        record_candidate(offers[0],'unknown','previous source could not read')
+        records = bio + [delivered,leased,recheck,sculpture,closed,previously_verified] + offers
+        with DiscoveryQueue(namespace) as queue:
+            queue.put(records)
+            for i, item in enumerate(records):
+                queue.conn.execute('UPDATE discovery_queue SET next_attempt=?,created=?,attempts=? WHERE namespace=? AND key=?',
+                                   (200 if item==leased else i, i, int(item==recheck), namespace, item['url']))
+            queue.conn.commit()
+        with DiscoveryQueue(namespace) as queue:
+            selected = [x['url'] for x in queue.claim(12,now=100)]
+            self.assertEqual(len(set(selected)),12)
+            self.assertEqual(selected[:3], [x['url'] for x in bio[:3]])
+            self.assertEqual(selected[3:6], [x['url'] for x in offers[:3]])
+            self.assertEqual(selected[6:], [x['url'] for x in bio[3:9]])
+            self.assertEqual(queue.conn.execute('SELECT count(*) FROM discovery_queue WHERE namespace=?',(namespace,)).fetchone()[0],len(records))
+            second = {x['url'] for x in queue.claim(12,now=100)}
+            self.assertFalse(set(selected) & second)
+            self.assertTrue({x['url'] for x in offers[3:]} <= second)
+
     async def test_legacy_web_preference_promotes_due_but_not_delivered_or_leased(self):
         namespace = 'search:legacy-web-priority'
         old = [{'url': f'https://example.com/item/legacy-noise-{n}', 'title': 'Zeta racing handlebar',
