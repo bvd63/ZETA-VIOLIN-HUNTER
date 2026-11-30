@@ -82,6 +82,49 @@ class MarketplaceStatusTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(native_stock({'variants':[{'available':False},{'available':True}]}), 'live')
 
 
+    async def test_capriccio_and_unconfirmed_ev04_do_not_enter_the_alert_outbox(self):
+        import main
+        from config import Config
+        from discovery_queue import DiscoveryQueue
+        from filters import classify, has_zeta_signal
+        from retail_catalog import product_key
+        db = database.Database()
+        self.addCleanup(db.close)
+        cap = {'id':'capriccio', 'url':'https://www.ebay.com/itm/168306459602', 'source':'search',
+               'title':'Capriccio Violin Outfit - Model CV44',
+               'description':'UP FOR AUCTION. Capriccio Violin Outfit Model CV44. SIZE 4/4.'}
+        ev = {'id':'ev04', 'url':'https://www.hotmusicsupply.com/product/zeta-ev04-acoustic-pro-4-string-acoustic-electric-violin',
+              'title':'ZETA EV04 Acoustic Pro 4-string acoustic-electric violin','source':'search',
+              'description':'$119.20 Original price. Current price: $60.08.'}
+        self.assertTrue(has_zeta_signal('CV44'))
+        self.assertEqual(classify(cap),'non_zeta')
+        self.assertEqual(classify({**cap,'title':'Violon 4/4 CV-44 par Capriccio'}),'non_zeta')
+        self.assertEqual(classify({**cap,'title':'ZETA CV44 violon'}),'')
+        self.assertEqual(classify({**cap,'title':'ZETA JV5 and Capriccio violin outfit'}),'')
+        together = {**cap,'description':'Second instrument included: a ZETA Jazz Fusion violon.'}
+        self.assertEqual(classify(together),'non_zeta')
+        self.assertEqual(classify({**together,'_primary_content_checked':True}),'')
+        for extra in ('Comes with Zeta pickup.', 'Similar to a Zeta violin.', 'Compatible with a Zeta violin.'):
+            self.assertEqual(classify({**cap,'description':extra,'_primary_content_checked':True}),'non_zeta')
+        self.assertFalse(product_key(ev['url'].replace('.com/', '.com.example/')))
+        namespace = 'search:Tavily Search'
+        with DiscoveryQueue(namespace) as queue:
+            queue.put([cap, ev])
+            due = queue.claim(12)
+        with patch.object(Config,'CONDITION','used'), patch('main.verify_offer', AsyncMock(return_value=('unknown','HTTP 403'))):
+            counts = {}
+            self.assertEqual(await main._verify_search_hits(due, db, None, counts, namespace), [])
+            self.assertEqual((counts['availability_conflict'],counts['identity_unverified']), (1,1))
+            self.assertFalse(db.pending())
+        with DiscoveryQueue(namespace) as queue:
+            self.assertEqual(queue.conn.execute('SELECT count(*) FROM discovery_queue WHERE namespace=?', (namespace,)).fetchone()[0], 2)
+        from offer_verifier import inspect_page
+        evidence = '<main><h1>Used ZETA EV04</h1><p>Used instrument</p></main>'
+        available = ev.copy()
+        inspect_page(available, evidence, 200, ev['url'], checked_at=1)
+        self.assertEqual(available.get('_catalog_page_used'), product_key(ev['url']))
+        self.assertFalse(availability_conflict(available, 'unknown'))
+
     def test_primary_retailer_used_and_other_variants(self):
         url = 'https://www.stringworks.com/products/zeta-jazz'
         def page(codes, condition='UsedCondition', title='ZETA Jazz Fusion'):

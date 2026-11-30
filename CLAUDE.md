@@ -5,6 +5,13 @@
 
 ## November 30 — second-hand discovery
 
+Cycle 237 sent two unconfirmed Tavily leads after their item pages returned 403.
+Capriccio and Zeta both appear with the code CV44. Keep the code in discovery,
+require a separately identified Zeta when the seller names Capriccio, and retain
+the lead for primary verification. The Hot Music Supply EV04 catalog page also
+needs item-specific second-hand evidence. A discount and a manufacturer
+description establish neither the condition nor the seller's stock.
+
 In each web detail batch of at least four, one quarter of slots remains for the oldest due pages.
 Up to another quarter gives a first read to identified, individual offers. A concert biography
 can mention the owner's favourite model, so preference alone cannot decide every slot.

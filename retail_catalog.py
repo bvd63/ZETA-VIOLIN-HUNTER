@@ -2,7 +2,7 @@
 import re
 from urllib.parse import parse_qs, urlsplit
 
-DOMAINS = {'electricviolinshop.com', 'stringworks.com'}
+DOMAINS = {'electricviolinshop.com', 'stringworks.com', 'hotmusicsupply.com'}
 PRODUCT = re.compile(r'/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:collections/[\w-]+/)?products/([a-z0-9][a-z0-9-]*)/?', re.I)
 USED = re.compile(r'\b(?:pre[- ]?owned|second[- ]?hand|consign(?:ed|ment)|trade[- ]?in)\b|(?:^|[\[(|–—-]\s*)used\b|\bused\s+(?:zeta|electric violin|violin|instrument)\b|\bused\s*[\])]?$', re.I)
 USED_TAGS = {'used', 'preowned', 'pre-owned', 'pre owned', 'consignment', 'pre-owned and trade-ins', 'second-hand', 'trade-in'}
@@ -17,7 +17,10 @@ def product_key(url):
         if (host not in DOMAINS or parts.scheme != 'https' or parts.port not in (None, 443)
                 or parts.username is not None or parts.password is not None):
             return ''
-        match = PRODUCT.fullmatch(parts.path)
+        if host == 'hotmusicsupply.com':
+            match = re.fullmatch(r'/product/([a-z0-9][a-z0-9-]*)/?', parts.path, re.I)
+        else:
+            match = PRODUCT.fullmatch(parts.path)
         return host + '/' + match[1].lower() if match else ''
     except ValueError:
         return ''

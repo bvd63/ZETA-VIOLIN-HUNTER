@@ -345,10 +345,26 @@ def instrument_sale_title(title: str) -> str:
     return title
 
 
+def capriccio_instrument(title, brand):
+    return (str(brand or '').strip().casefold() == 'capriccio'
+            or bool(re.search(r'\bcapriccio\s+(?:violin|violon|viool|geige|violino|violín)\b', title, re.I))
+            or bool(re.search(r'\bcapriccio\b', title, re.I) and re.search(r'\bcv[- ]?44\b', title, re.I)))
+
+
 def is_zeta_violin(title: str, description: str = "", *, brand: str = "", model: str = "",
                    categories: object = ()) -> bool:
     """Identity evidence may span title, full description and primary product fields."""
     text = normalize_identity_text(f"{title} {description} {brand if isinstance(brand, str) else ''} {model if isinstance(model, str) else ''}")
+    if capriccio_instrument(title, brand):
+        # CV44 is shared by at least two makers. Look for an independently
+        # identified Zeta instrument in the bundle or in the seller's text.
+        for clause in re.split(r'[.;,\n+&]|(?<!compatible )\bwith\b|\b(?:and|avec|mit|con)\b', f'{title}\n{description}', flags=re.I):
+            if (not capriccio_instrument(clause, '') and has_zeta_brand(clause)
+                    and not ACCESSORY_CLAUSE_RX.search(clause)
+                    and not re.search(r'\b(?:like|similar to|compatible with|unlike|not a)\s+(?:a\s+)?zeta\b', clause, re.I)
+                    and (has_violin_word(clause) or MODEL_CODE_RX.search(clause) or MODEL_NAME_RX.search(clause))):
+                return True
+        return False
     has_code = bool(MODEL_CODE_RX.search(text))
     has_violin = has_violin_word(text) or _violin_category(categories)
     # JV44 also identifies aircraft kits. A bare code or artist is insufficient;
@@ -605,6 +621,10 @@ def classify(listing: dict) -> str:
     if listing.get("source") == "search" and is_editorial_url(str(listing.get("url", ""))):
         return "non_sale"
     metadata = _identity_metadata(listing)
+    if capriccio_instrument(title, metadata['brand']):
+        primary = desc if listing.get('_primary_content_checked') or listing.get('source') != 'search' else ''
+        if not is_zeta_violin(title, primary, **metadata):
+            return 'non_zeta'
     if sells_other_product(title, desc, metadata):
         return "noise"
     object_title = instrument_sale_title(title)
