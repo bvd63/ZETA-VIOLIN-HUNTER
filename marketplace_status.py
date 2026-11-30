@@ -1,4 +1,4 @@
-"""First-party stock for Kleinanzeigen ads and Vintage & Rare listings."""
+"""First-party stock for supported individual marketplace listings."""
 import json
 import re
 from urllib.parse import urljoin, urlsplit
@@ -15,13 +15,12 @@ def target(url):
     if not isinstance(url, str):
         return None
     lower = url.lower()
-    if 'kleinanzeigen.de' in lower:
-        key = mail_item_key(url)
-        return key if key and key[0] == 'Kleinanzeigen' else None
-    if 'vintageandrare.com' not in lower:
+    if not any(domain in lower for domain in ('kleinanzeigen.de', 'kijiji.ca', 'vintageandrare.com')):
         return None
     try:
         parts = urlsplit(url)
+        if (parts.hostname or '').removeprefix('www.') in ('kleinanzeigen.de', 'm.kleinanzeigen.de', 'kijiji.ca'):
+            return mail_item_key(url)
         if (parts.scheme != 'https' or parts.hostname not in ('vintageandrare.com', 'www.vintageandrare.com')
                 or parts.port not in (None, 443) or parts.username is not None or parts.password is not None):
             return None
@@ -154,4 +153,7 @@ def inspect(soup, url, key, listing):
         return 'mismatch', 'ID canonic diferit de cel al anunțului'
     if key[0] == 'Kleinanzeigen':
         return _kleinanzeigen(soup, key[1], listing)
+    if key[0] == 'Kijiji':
+        from kijiji_availability import inspect as inspect_kijiji
+        return inspect_kijiji(soup, url, key[1], listing)
     return _vintage(soup, key[1], listing, bool(canonicals))

@@ -75,6 +75,8 @@ class MarketplaceStatusTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.examine(VR, vintage('published', 0))[1]['_market_stock_observation'][0], 'held')
 
     def test_other_item_or_price_only_cannot_authorize_sale_or_stock(self):
+        self.assertEqual(stock.target(VR+'?ref=kijiji.ca'), ('Vintage & Rare', VR_ID))
+        self.assertEqual(stock.target(DE.replace('www.', 'm.')), ('Kleinanzeigen', DE_ID))
         other = '00000000-0000-0000-0000-000000000099'
         self.assertEqual(self.examine(VR,vintage('closed', 0, entity=other))[0], 'unknown')
         self.assertEqual(self.examine(VR,vintage('published', 5, stock_id=other))[0], 'unknown')

@@ -324,7 +324,7 @@ async def _run_scraper_with_resilience(scraper, db: Database, price_tracker: Pri
                         dropped[reason] = dropped.get(reason, 0) + 1
                         log.debug(f"   drop[{reason}] {listing.get('title', '')[:70]}")
                         continue
-                    if listing.get("source") == "search" and db.dead_recently(listing["id"], DEAD_CACHE_DAYS):
+                    if listing.get("source") == "search" and db.dead_recently(listing["id"], DEAD_CACHE_DAYS, url=listing.get("url", "")):
                         dropped["dead_cached"] = dropped.get("dead_cached", 0) + 1
                         continue
                     if listing["id"] in seen_in_run:
@@ -351,7 +351,7 @@ async def _run_scraper_with_resilience(scraper, db: Database, price_tracker: Pri
                                 drops.append((listing, info))
                         continue
                     if listing.get("source") == "search":
-                        if db.dead_recently(listing["id"], DEAD_CACHE_DAYS):
+                        if db.dead_recently(listing["id"], DEAD_CACHE_DAYS, url=listing.get("url", "")):
                             dropped["dead_cached"] = dropped.get("dead_cached", 0) + 1
                             continue
                         to_verify.append(listing)

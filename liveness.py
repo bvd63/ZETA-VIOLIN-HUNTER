@@ -135,6 +135,12 @@ async def is_live(url: str, client: httpx.AsyncClient) -> tuple:
             return True, 'reverb redirect limit (kept)'
         r = await client.get(url, headers={"User-Agent": UA, "Accept": "text/html,*/*;q=0.8",
                                            "Accept-Language": "en-US,en;q=0.9"})
+        from native_mail import item_key
+        market = item_key(url) if host in ('kijiji.ca', 'www.kijiji.ca') else None
+        if market and market[0] == 'Kijiji':
+            final = urljoin(str(r.url),r.headers['location']) if r.is_redirect and r.headers.get('location') else str(r.url)
+            state, reason = inspect_page({'url':url,'title':'','source':'search'},r.text,r.status_code,final)
+            return state != 'dead', reason
         reason = looks_dead(r.status_code, url, str(r.url), r.text)
         return (not reason), reason or f"http {r.status_code}"
     except Exception as e:

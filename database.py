@@ -303,14 +303,21 @@ class Database:
         return [dict(zip(("id", "platform", "title", "price_usd", "url"), r)) for r in rows]
 
     # --- liveness cache ------------------------------------------------------------
-    def dead_recently(self, listing_id: str, ttl_days: int = 7) -> bool:
+    def dead_recently(self, listing_id: str, ttl_days: int = 7, *, url: str = '') -> bool:
         try:
-            row = self.conn.execute("SELECT checked_at FROM liveness_cache WHERE id = ?", (listing_id,)).fetchone()
+            row = self.conn.execute("SELECT checked_at,reason FROM liveness_cache WHERE id = ?", (listing_id,)).fetchone()
         except Exception as e:
             log.warning(f"liveness cache read error: {e}")
             return False
         if not row:
             return False
+        if (row[1] or '').casefold() == "marker 'this ad is no longer available'" and isinstance(url, str):
+            from native_mail import item_key
+            key = item_key(url)
+            if key and key[0] == 'Kijiji':
+                # Legacy verdict came from the site's message dictionary.
+                # Keep the record and permit a current primary recheck.
+                return False
         try:
             return datetime.utcnow() - datetime.fromisoformat(row[0]) < timedelta(days=ttl_days)
         except ValueError:

@@ -5,6 +5,8 @@
 
 ## November 30 — second-hand discovery
 
+The previous report that Gatineau item 1746088200 was withdrawn was incorrect. Kijiji ships the same withdrawal translation on active listings. Use the same-ID primary listing, offer type, status, description and condition. Removed ads can redirect to a category with an `adRemoved` parameter naming the exact original ID. A redirect to a different item or a page of recommendations does not establish its status. An old translation-only cache entry permits a primary recheck. Search reports distinguish rows from the requested search from other embedded listings.
+
 The 16:54 EET incident involved two original Telegram alerts. Kleinanzeigen item 3556953321 retained its title and price despite `showDeletedVeil: true` in the initialization for that ad ID. Vintage & Rare listing 3f57a383-fa96-41ff-99fb-5c5fadbe4506 retained a product page with a primary SOLD badge, closed listing state and zero stock. Resolve native availability for the requested ID before interpreting generic sale language. Preserve closed or held observations across retries and reminders. An inaccessible page cannot reopen a closed item.
 
 Facebook Marketplace uses the public city slug `la` for Los Angeles. In 13 scheduled discovery runs (24–30 November), all 20 item rows from the four old Los Angeles searches were in eastern US states. Each new or resumed Actor dataset now reports the submitted search URL, attributed item rows, unique IDs, seller states and missing evidence. An out-of-region violin stays eligible. Check the next naturally scheduled Los Angeles run before claiming local coverage. SQLite-backed, same-ID Facebook sold/pending/hidden/not-live observations also pause existing Telegram and Pushover deliveries and reminders.

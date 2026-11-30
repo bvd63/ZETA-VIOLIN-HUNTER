@@ -54,6 +54,7 @@ def main():
         ("tests.test_native_mail", []),
         ("tests.test_native_mail_workflow", []),
         ("tests.test_marketplace_status", []),
+        ("tests.test_kijiji_availability", []),
         ("apify_preview", ["--check"]),
     )
     # Railway injects the live DB_PATH into pre-deploy commands. Every child

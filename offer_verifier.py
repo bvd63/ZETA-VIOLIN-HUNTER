@@ -396,6 +396,12 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
     from collection_pages import known_collection_url, mercatino_item_id
     market = marketplace_status.target(listing.get('url', ''))
     if market and marketplace_status.target(final_url) != market:
+        if market[0] == 'Kijiji':
+            from kijiji_availability import removed_redirect
+            if removed_redirect(listing['url'], final_url):
+                if checked_at is not None:
+                    listing['_market_stock_observation'] = ('closed', checked_at)
+                return 'dead', 'Kijiji: platforma a retras anunțul cu acest ID'
         listing['_availability_conflict'] = 'Redirecționare către alt ID de anunț'
         return 'unknown', listing['_availability_conflict']
     original_mercatino = mercatino_item_id(listing.get('url', ''))
@@ -433,6 +439,8 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
     # Keep the original verdict but capture that stronger evidence first.
     mercari_text_closed = bool(reason and original_mercari and status in (200, 203))
     if reason and not mercari_text_closed:
+        if market and market[0] == 'Kijiji' and status in (404, 410) and checked_at is not None:
+            listing['_market_stock_observation'] = ('closed', checked_at)
         return "dead", reason
     if status >= 400:
         return "unknown", f"HTTP {status}; disponibilitatea nu poate fi verificată"
@@ -454,6 +462,8 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
     market_status = marketplace_status.inspect(soup, final_url, market, listing) if market else None
     if market_status:
         stock, message = market_status
+        if stock == 'non_sale':
+            return 'non_sale', message
         if checked_at is not None and stock != 'mismatch':
             listing['_market_stock_observation'] = (stock, checked_at)
         if stock == 'closed':
@@ -461,7 +471,7 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
         if stock in ('held', 'mismatch'):
             listing['_availability_conflict'] = message
             return 'unknown', message
-    if listing.get('_native_mail') or (market and market[0] == 'Kleinanzeigen'):
+    if listing.get('_native_mail') or (market and market[0] in ('Kleinanzeigen', 'Kijiji')):
         from native_mail_primary import prepare_page
         native_status = prepare_page(soup, final_url)
         if native_status:
@@ -749,6 +759,7 @@ async def _verify_offer(listing: dict, client) -> tuple:
     if urlsplit(url).hostname == 'mercatinomusicale.com':
         url = listing['url'] = mercatino_public_url(url)
     original_mercatino = mercatino_item_id(url)
+    primary_market = marketplace_status.target(url)
     if original_mercatino:
         listing['_query_identity_unverified'] = True
     if (urlsplit(url).hostname or '').lower() == 'auctions.gardinerhoulgate.co.uk':
@@ -960,6 +971,14 @@ async def _verify_offer(listing: dict, client) -> tuple:
             if response.is_redirect and response.headers.get("location"):
                 from urllib.parse import urljoin
                 destination = urljoin(current, response.headers["location"])
+                if primary_market and primary_market[0] == 'Kijiji':
+                    from kijiji_availability import removed_redirect
+                    if marketplace_status.target(current) == primary_market and removed_redirect(url, destination):
+                        listing['_market_stock_observation'] = ('closed', response_started)
+                        return 'dead', 'Kijiji: platforma a retras anunțul cu acest ID'
+                    if marketplace_status.target(destination) != primary_market:
+                        listing['_availability_conflict'] = 'Kijiji: redirecționare fără dovadă de retragere pentru acest ID'
+                        return 'unknown', listing['_availability_conflict']
                 if response.status_code == 308 and _willhaben_item_id(listing.get('url','')):
                     from willhaben_reader import expired_redirect
                     if expired_redirect(listing['url'],destination):
