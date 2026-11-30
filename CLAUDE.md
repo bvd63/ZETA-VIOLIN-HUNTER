@@ -5,6 +5,15 @@
 
 ## November 30 — second-hand discovery
 
+Serper starts queries for up to 180 seconds. A POST already started near the
+cutoff gets up to its usual 30 seconds to return, within the outer collector
+timeout. A timeout keeps the credit reservation. The dispatcher checks the
+cutoff before reserving another credit. Between November 16 and 30, 12 of 28
+scheduled runs recorded a final ReadTimeout on the Google backup plan.
+Google eligibility for this plan follows the most recent attempted Google
+search. A cycle that only verifies saved URLs can report zero raw results
+and cannot clear a previous project denial.
+
 Reverb item 102768837 lists PV244 as its model. The classifier now recognizes that code with an instrument word in any supported language or with the Zeta brand. A bare code remains a discovery clue. The grouped public Facebook, web and Craigslist queries include PV244 in an existing request. Single-term native and Actor rotations keep their original slots. PV244 alone carries no Jazz, JLP or sunburst preference.
 
 GovDeals and AllSurplus use the official search card's title, description, maker, model and category to order their existing 30 detail checks. The old queue put an industrial 3M ZETA PLUS filter ahead of five violin titles per storefront. Old cards are re-ranked in place, preserving leases and the oldest-item share. Only an identified primary detail supplies maker/model/category to the final classifier. HTTP 204 leaves availability unresolved and the lot queued. The archived Zeta lot 370/12180 still reports SOA.

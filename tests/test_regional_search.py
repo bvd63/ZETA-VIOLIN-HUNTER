@@ -89,6 +89,24 @@ class RegionalTests(unittest.TestCase):
                 c.execute("INSERT INTO scraper_stats VALUES(3,'Google Search',1,'')"); c.commit()
             self.assertFalse(google_unavailable())
 
+    def test_queue_only_google_zero_cannot_disable_the_backup_plan(self):
+        from status_tracker import StatusTracker
+        tracker = StatusTracker()
+        try:
+            with patch.object(Config, 'GOOGLE_API_KEY', 'test'), patch.object(Config, 'GOOGLE_CSE_ID', 'test'):
+                tracker.record_scraper('Google Search', 0, 0, 'API_PROJECT_NOT_ELIGIBLE',
+                                       details={'discovery_queries_attempted': 1})
+                tracker.record_scraper('Google Search', 0, 0, details={
+                    'discovery_queries_attempted': 0, 'requests_attempted': 0,
+                    'deferred': {'liveness_deferred': 1}})
+                self.assertTrue(google_unavailable())
+                # A subsequent real successful request with zero hits can clear it.
+                tracker.record_scraper('Google Search', 0, 0, details={
+                    'discovery_queries_attempted': 1, 'requests_ok': 1})
+                self.assertFalse(google_unavailable())
+        finally:
+            tracker.conn.close()
+
     def run_scraper(self, handler, *, unavailable=False, reserve=True):
         calls=[]
         def transport(request):
@@ -153,6 +171,48 @@ class RegionalTests(unittest.TestCase):
         self.assertEqual(len(scraper.content_failures),2)
         with store() as conn:
             self.assertEqual(conn.execute("SELECT sum(units) FROM provider_reservations WHERE provider='serper'").fetchone()[0],2)
+
+    def test_paid_query_started_just_before_cutoff_can_deliver_its_offer(self):
+        elapsed = [0.0]
+        response_times = iter([29, 30, 30, 30, 30, 30, 4])
+        def reply(request):
+            query = json.loads(request.content)['q']
+            if elapsed[0] < 179:
+                rows = []
+            else:
+                # The last paid POST needs four seconds to return its only offer.
+                self.assertEqual(request.extensions['timeout']['read'], 30)
+                rows = [{'link': URL, 'title': TITLE, 'snippet': BODY}]
+            elapsed[0] += next(response_times)
+            return httpx.Response(200, json={'searchParameters': {'q': query}, 'organic': rows})
+        with patch('scrapers.serper.monotonic', side_effect=lambda: elapsed[0]), \
+             patch.object(Config, 'SCRAPER_TIMEOUT_SEC', 900):
+            scraper, rows, calls = self.run_scraper(reply, unavailable=True, reserve=None)
+        self.assertEqual([row['url'] for row in rows], [URL])
+        self.assertEqual(len(calls), 7)
+        self.assertEqual(scraper.coverage_stats['valid_responses'], 7)
+        self.assertEqual(scraper.coverage_stats['google_backup_attempted'], 3)
+        self.assertIn('deadline', scraper.health_error())
+        from provider_state import read
+        self.assertEqual(read('serper:regional_cursor', 0), 4)
+        self.assertEqual(read('serper:google_cursor', 0), 0)
+        with store() as conn:
+            credits = conn.execute("SELECT sum(units) FROM provider_reservations WHERE provider='serper'").fetchone()[0]
+        self.assertEqual(credits, 7)
+
+    def test_short_outer_timeout_leaves_time_to_return_completed_results(self):
+        elapsed = [0.0]
+        def reply(request):
+            self.assertEqual(request.extensions['timeout']['read'], 9)
+            elapsed[0] = 9.0
+            query = json.loads(request.content)['q']
+            return httpx.Response(200, json={'searchParameters': {'q': query}, 'organic': [
+                {'link': URL, 'title': TITLE}]})
+        with patch('scrapers.serper.monotonic', side_effect=lambda: elapsed[0]), \
+             patch.object(Config, 'SCRAPER_TIMEOUT_SEC', 10):
+            _, rows, calls = self.run_scraper(reply, unavailable=True)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual([row['url'] for row in rows], [URL])
 
     def test_quota_rejection_stops_without_advancing_unattempted_backup(self):
         scraper,_,calls=self.run_scraper(lambda _:httpx.Response(402,json={'message':'credits exhausted'}),unavailable=True)

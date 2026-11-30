@@ -3,12 +3,14 @@
 No cookies, date cutoffs, automatic purchases or existing-provider quota changes.
 Every attempted POST keeps a lifetime credit reservation, even after a timeout.
 """
+import asyncio
 import calendar
 from datetime import datetime, timezone
 import json
 import logging
 import re
 import time
+from time import monotonic
 from urllib.parse import urlsplit
 
 import httpx
@@ -43,9 +45,21 @@ def google_unavailable():
     if not Config.GOOGLE_API_KEY or not Config.GOOGLE_CSE_ID:
         return True
     with store() as conn:
-        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='scraper_stats'").fetchone():
+        columns = {row[1] for row in conn.execute('PRAGMA table_info(scraper_stats)')}
+        if not columns:
             return False
-        row = conn.execute("SELECT error FROM scraper_stats WHERE scraper='Google Search' AND raw_count>=0 ORDER BY id DESC LIMIT 1").fetchone()
+        # A skipped engine can still report raw_count=0 after draining its detail
+        # queue. Use its recorded search attempts when present. Legacy reports
+        # can establish a denial explicitly or show that Google returned rows.
+        attempted = ("CASE WHEN json_valid(details) THEN "
+                     "COALESCE(json_extract(details,'$.discovery_queries_attempted'),"
+                     "json_extract(details,'$.requests_attempted')) END"
+                     if 'details' in columns else 'NULL')
+        row = conn.execute(f"""
+            SELECT error FROM scraper_stats WHERE scraper='Google Search' AND raw_count>=0
+              AND COALESCE({attempted}, raw_count>0 OR instr(COALESCE(error,''),'API_PROJECT_NOT_ELIGIBLE')>0)>0
+            ORDER BY id DESC LIMIT 1
+        """).fetchone()
     return bool(row and 'API_PROJECT_NOT_ELIGIBLE' in (row[0] or ''))
 
 
@@ -118,6 +132,7 @@ class SerperScraper(BaseScraper):
         return bool(Config.SERPER_API_KEY)
 
     async def search(self):
+        started = monotonic()
         if not hasattr(self,'content_failures'):
             self.reset_health()
         if not self.is_configured():
@@ -149,11 +164,16 @@ class SerperScraper(BaseScraper):
                                'valid_responses':0,'scope_mismatches':0,'raw_rows':0,'lifetime_allowance':Config.SERPER_TOTAL_CREDITS,
                                'query_results':[]}
         results, seen = [], {}
-        deadline=time.monotonic()+180
+        # Stop starting paid searches after three minutes. Let the final POST
+        # finish within its normal timeout and return before the outer collector
+        # timeout so already collected candidates reach the verification queue.
+        dispatch_until = monotonic() + 180
+        outer_timeout = max(1, Config.SCRAPER_TIMEOUT_SEC)
+        finish_by = started + outer_timeout - min(1.0, outer_timeout / 10)
         transport_failures=0
         async with self.make_client(timeout=30,follow_redirects=False) as client:
             for kind,query,extra in queries:
-                if time.monotonic()>=deadline:
+                if monotonic() >= min(dispatch_until, finish_by):
                     self.content_failures.append('Serper deadline reached; completed results and unattempted cursor retained')
                     break
                 refusal={}
@@ -180,7 +200,10 @@ class SerperScraper(BaseScraper):
                     observation={'kind':kind,'query':query,**{k:extra[k] for k in ('gl','hl') if k in extra}}
                     self.coverage_stats['query_results'].append(observation)
                     self.record_discovery_query(f'{kind} gl={extra.get("gl","default")} hl={extra.get("hl","default")}: {query}')
-                    response = await client.post(API,headers={'X-API-KEY':Config.SERPER_API_KEY},json=payload(query,extra),timeout=min(30,max(.1,deadline-time.monotonic())))
+                    remaining = max(0, min(dispatch_until + 30, finish_by) - monotonic())
+                    async with asyncio.timeout(remaining):
+                        response = await client.post(API, headers={'X-API-KEY': Config.SERPER_API_KEY},
+                                                     json=payload(query, extra), timeout=min(30, remaining))
                     observation['http']=response.status_code
                     if response.status_code!=200:
                         self.content_failures.append(f'Serper HTTP {response.status_code}; reservation retained')
@@ -212,12 +235,12 @@ class SerperScraper(BaseScraper):
                                 'price':'See listing','location':'Unknown','_native_search_query':query}
                         seen[identity] = item
                         results.append(item)
-                except (httpx.HTTPError,ValueError,TypeError) as exc:
+                except (httpx.HTTPError, TimeoutError, ValueError, TypeError) as exc:
                     observation['error_type']=type(exc).__name__
                     self.content_failures.append('Serper '+type(exc).__name__+'; reservation retained')
                     log.warning('Serper request failed (%s); no automatic POST retry',type(exc).__name__)
                     transport_failures+=1
-                    if not isinstance(exc,httpx.HTTPError) or transport_failures>=2:
+                    if not isinstance(exc, (httpx.HTTPError, TimeoutError)) or transport_failures>=2:
                         break  # No paid query storm after an incompatible response/provider outage.
         log.info('Serper coverage: %s',json.dumps(self.coverage_stats,sort_keys=True))
         return results
