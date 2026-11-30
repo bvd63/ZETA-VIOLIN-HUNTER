@@ -121,7 +121,8 @@ def snapshot() -> dict:
                              "limit": Config.BRAVE_MONTHLY_QUOTA, "unit": "cereri", "period": f"{now:%Y-%m} UTC"}
         if "apify_jobs" in tables:
             if 'apify_costs' in tables:
-                from apify_costs import spent_micro
+                from apify_costs import ensure_table, spent_micro
+                ensure_table(conn)
                 amount = spent_micro(conn, f'{now:%Y-%m}')
             else:
                 amount = conn.execute("SELECT coalesce(sum(cap),0) FROM apify_jobs WHERE period=?",

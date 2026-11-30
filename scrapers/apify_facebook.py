@@ -259,8 +259,7 @@ class ApifyFacebookScraper(BaseScraper):
             used = spent_micro(conn, period)
             units = _money(cap)
             if phase=='leboncoin':
-                local=conn.execute("""SELECT coalesce(sum(coalesce(c.cost,j.cap)),0) FROM apify_jobs j
-                    LEFT JOIN apify_costs c ON c.run_id=j.run_id WHERE j.period=? AND j.phase='leboncoin'""",(period,)).fetchone()[0]
+                local = spent_micro(conn, period, phase)
                 if local+units>_money(Config.APIFY_LEBONCOIN_MONTHLY_LIMIT_USD):
                     self.failures.append('Leboncoin phase allowance protected; Facebook budget unchanged')
                     conn.rollback()
@@ -271,8 +270,7 @@ class ApifyFacebookScraper(BaseScraper):
                 return ""
             auxiliary = phase == 'regional' or getattr(self, 'manual_fresh', False) or getattr(self, 'auxiliary_work', False)
             if phase == 'regional':
-                local = conn.execute("""SELECT coalesce(sum(coalesce(c.cost,j.cap)),0) FROM apify_jobs j
-                    LEFT JOIN apify_costs c ON c.run_id=j.run_id WHERE j.period=? AND j.phase='regional'""",(period,)).fetchone()[0]
+                local = spent_micro(conn, period, phase)
                 last = conn.execute("SELECT value FROM apify_state WHERE key='last_regional_discovery'").fetchone()
                 if (local+units>_money(Config.APIFY_REGIONAL_MONTHLY_LIMIT_USD)
                         or last and time.time()-float(last[0])<Config.APIFY_GUARD_HOURS*3600):

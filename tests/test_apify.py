@@ -187,7 +187,7 @@ class ApifyTests(unittest.TestCase):
         self.config.start()
         self.addCleanup(self.config.stop)
         with store() as conn:
-            for table in ("apify_jobs", "apify_items", "apify_state", "apify_costs", 'apify_cost_changes', 'apify_item_attempts', 'apify_batch_targets'):
+            for table in ("apify_jobs", "apify_items", "apify_state", "apify_costs", 'apify_cost_changes', 'apify_cost_probes', 'apify_item_attempts', 'apify_batch_targets'):
                 conn.execute(f"DELETE FROM {table}")
             conn.commit()
 
@@ -240,6 +240,88 @@ class ApifyTests(unittest.TestCase):
         settle('knownRun', {'status':'SUCCEEDED','usageTotalUsd':0})
         with store() as conn:
             self.assertEqual(spent_micro(conn, month), 12400)  # no later undercount
+
+    def test_terminal_zero_then_posted_cost_preserves_both_reservations(self):
+        from apify_costs import settle, spent_micro, unmetered_micro
+        period = '2026-11'
+        with store() as conn:
+            conn.executemany('INSERT INTO apify_jobs VALUES (?,?,?,?,?,?,?)', [
+                ('1', 'discovery', 'disc', period, 65000, 50, 1),
+                ('2', 'details', 'detail', period, 20000, 50, 1)])
+            conn.commit()
+        def terminal(run_id, usd):
+            return settle(run_id, {'id':run_id, 'status':'SUCCEEDED', 'usageTotalUsd':usd})
+        with patch('apify_costs.time.time', return_value=100):
+            for run_id in ('disc', 'detail'):
+                self.assertFalse(terminal(run_id, 0))
+        with store() as conn:
+            self.assertEqual(spent_micro(conn, period), 85000)
+            self.assertEqual(spent_micro(conn, period, 'details'), 20000)
+            self.assertEqual(unmetered_micro(conn, 150), 85000)
+        with patch('apify_costs.time.time', return_value=200):
+            self.assertTrue(terminal('disc', .062))
+            self.assertTrue(terminal('detail', .0124))
+            terminal('detail', 0)
+        with store() as conn:
+            self.assertEqual(spent_micro(conn, period), 74400)
+            self.assertEqual(unmetered_micro(conn, 150), 74400)
+            self.assertEqual(unmetered_micro(conn, 201), 0)
+
+    def test_free_legacy_run_needs_two_separated_terminal_zero_observations(self):
+        from apify_costs import settle, spent_micro, RECHECK_SECONDS
+        zero = {'id':'freeRun','status':'SUCCEEDED','usageTotalUsd':0}
+        with store() as conn:
+            conn.execute('INSERT INTO apify_jobs VALUES (?,?,?,?,?,?,?)',
+                         ('1','regional','freeRun','2026-11',65000,50,1))
+            conn.execute('INSERT INTO apify_costs VALUES (?,?,?,?)', ('freeRun',0,'SUCCEEDED',100))
+            conn.commit()
+            self.assertEqual(spent_micro(conn,'2026-11','regional'),65000)
+        with patch('apify_costs.time.time', return_value=100+RECHECK_SECONDS-1):
+            self.assertFalse(settle('freeRun', zero))
+        with patch('apify_costs.time.time', return_value=100+RECHECK_SECONDS):
+            for events in ({'item':True}, {'item':-1}):
+                self.assertFalse(settle('freeRun', {**zero, 'chargedEventCounts':events}))
+            with store() as conn:
+                self.assertEqual(spent_micro(conn,'2026-11'),65000)
+            self.assertTrue(settle('freeRun', zero))
+        with store() as conn:
+            self.assertEqual(spent_micro(conn,'2026-11'),0)
+        with patch('apify_costs.time.time', return_value=200+RECHECK_SECONDS):
+            self.assertFalse(settle('freeRun', {**zero, 'chargedEventCounts':{'item':1}}))
+        with store() as conn:
+            self.assertEqual(spent_micro(conn,'2026-11'),65000)
+        with patch('apify_costs.time.time', return_value=200+2*RECHECK_SECONDS):
+            self.assertFalse(settle('freeRun', zero))
+        with patch('apify_costs.time.time', return_value=200+3*RECHECK_SECONDS):
+            self.assertTrue(settle('freeRun', zero))
+
+    def test_cost_probe_crosses_month_boundary_and_missing_run_cannot_starve_other_runs(self):
+        from datetime import datetime, timezone
+        from apify_costs import reconcile, spent_micro
+        now = datetime(2026,12,1,1,tzinfo=timezone.utc).timestamp()
+        with store() as conn:
+            for key, run, age in [('1','missing',4000),('2','posted',5000),
+                                  ('3',None,6000),('4','expired',32*86400)]:
+                period = '2026-10' if run=='expired' else '2026-11'
+                conn.execute('INSERT INTO apify_jobs VALUES (?,?,?,?,?,?,?)',
+                             (key,'discovery',run,period,65000,now-age,1))
+            conn.commit()
+        calls = []
+        def handler(request):
+            run = request.url.path.split('/')[-1]
+            calls.append((request.method,run))
+            if run=='missing':
+                return httpx.Response(404)
+            return httpx.Response(200,json={'data':{'id':run,'status':'SUCCEEDED','usageTotalUsd':.062}})
+        async def check():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                return [await reconcile(client,limit=1) for _ in range(3)]
+        with patch('apify_costs.time.time', return_value=now):
+            self.assertEqual(asyncio.run(check()),[0,1,0])
+        self.assertEqual(calls,[('GET','missing'),('GET','posted')])
+        with store() as conn:
+            self.assertEqual(spent_micro(conn,'2026-11'),192000)
+            self.assertEqual(spent_micro(conn,'2026-10'),65000)
 
     def test_unknown_post_response_keeps_full_cost_and_terminal_read_settles(self):
         from apify_costs import spent_micro

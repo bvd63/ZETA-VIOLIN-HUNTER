@@ -5,6 +5,8 @@
 
 ## November 30 — second-hand discovery
 
+In scheduled cycle 235 the two completed Facebook Actor runs initially reported zero cost. A later authenticated metadata read reported $0.062 for discovery and $0.0124 for details. Keep each original reservation until a positive amount arrives or two terminal zero readings agree at least six hours apart. Six hours is a local accounting interval. The GET-only reconciliation revisits recent jobs across calendar-month boundaries and backs off after missing receipts. A missing receipt keeps its reservation.
+
 Serper starts queries for up to 180 seconds. A POST already started near the
 cutoff gets up to its usual 30 seconds to return, within the outer collector
 timeout. A timeout keeps the credit reservation. The dispatcher checks the
