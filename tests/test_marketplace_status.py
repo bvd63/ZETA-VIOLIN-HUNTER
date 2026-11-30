@@ -54,6 +54,92 @@ class MarketplaceStatusTests(unittest.IsolatedAsyncioTestCase):
         verdict, _ = inspect_page(item, html, 200, url, checked_at=100)
         return verdict, item
 
+    def test_mixed_retailer_429_never_uses_indexed_secondhand_or_stock_claims(self):
+        from retail_catalog import native_stock, native_used, product_key
+        from config import Config
+        url = 'https://electricviolinshop.com/products/zeta-strados-modern-5-gloss-white'
+        item = {'url':url, 'title':'Used ZETA SV25 Strados Modern', 'description':'in stock',
+                'condition':'Used', 'source':'search'}
+        state, _ = inspect_page(item, '', 429, url)
+        self.assertEqual(state, 'unknown')
+        with patch.object(Config, 'CONDITION', 'used'):
+            self.assertTrue(availability_conflict(item, state))
+            key = product_key(url)
+            self.assertFalse(availability_conflict({**item, '_catalog_native_used':key}, state))
+            self.assertTrue(availability_conflict({**item, '_catalog_native_used':key, 'condition':'New'}, 'live'))
+            self.assertTrue(availability_conflict({**item, '_catalog_native_used':key+'-other'}, state))
+            self.assertFalse(availability_conflict({**item, 'url':'https://example.com/item/zeta'}, state))
+        self.assertEqual(product_key('https://www.electricviolinshop.com/fr/collections/used/products/zeta-strados-modern-5-gloss-white'), key)
+        self.assertFalse(product_key('https://electricviolinshop.com.example.com/products/zeta'))
+        self.assertTrue(native_used({'_collection':'used'}, 'ZETA JV5'))
+        self.assertFalse(native_used({'_collection':'outlet-preowned-and-trade-in-deals'}, 'ZETA JV5'))
+        self.assertFalse(native_used({}, 'Vintage sunburst ZETA with used case'))
+        self.assertFalse(native_used({}, 'ZETA violin never used'))
+        self.assertEqual(native_stock({'available':False}), 'held')
+        self.assertEqual(native_stock({'variants':[{'available':False}]}), '')
+        self.assertEqual(native_stock({'_collection':'used','variants':[{'available':False}]}), 'held')
+        self.assertEqual(native_stock({'available':False,'variants':[{'available':True}]}), '')
+        self.assertEqual(native_stock({'variants':[{'available':False},{'available':True}]}), 'live')
+
+
+    def test_primary_retailer_used_and_other_variants(self):
+        url = 'https://www.stringworks.com/products/zeta-jazz'
+        def page(codes, condition='UsedCondition', title='ZETA Jazz Fusion'):
+            offers = [{'availability':'https://schema.org/'+code, 'price':'1000',
+                       'itemCondition':'https://schema.org/'+condition} for code in codes]
+            product = json.dumps({'@type':'Product', 'name':title, 'url':url, 'offers':offers})
+            return f'<main><h1>{title}</h1><script type="application/ld+json">{product}</script></main>'
+        closed, c = self.examine(url, page(['SoldOut', 'OutOfStock']))
+        self.assertEqual(closed, 'unknown')
+        self.assertEqual(c['_market_stock_observation'], ('held',100))
+        self.assertTrue(availability_conflict(c, closed))
+        live, item = self.examine(url, page(['SoldOut', 'InStock']))
+        self.assertEqual(live, 'live')
+        self.assertFalse(availability_conflict(item, live))
+        self.assertEqual(item['_market_stock_observation'], ('live',100))
+        self.assertTrue(availability_conflict(self.examine(url, page(['InStock'],'NewCondition'))[1], 'live'))
+        variant, item = self.examine(url+'?variant=42', page(['SoldOut']))
+        self.assertEqual(variant,'unknown')
+        self.assertNotIn('_market_stock_observation',item)
+
+    def test_primary_buy_button_ignores_recommendations_and_alternate_options(self):
+        url = 'https://electricviolinshop.com/products/zeta-strados-modern-5-gloss-white'
+        button = '<form action="/cart/add"><button name="add" disabled>Sold out</button></form>'
+        html = '<main><section><h1>Pre-owned ZETA</h1>'+button+'</section></main>'
+        self.assertEqual(self.examine(url,html)[1]['_market_stock_observation'], ('held',100))
+        for rest in ('<aside>'+button+'</aside>', '<div class="product-card">'+button+'</div>',
+                     '<select name="id"><option>1</option><option>2</option></select>'+button):
+            state, item = self.examine(url,'<main><section><h1>Pre-owned ZETA</h1>'+rest+'</section></main>')
+            self.assertEqual(state,'unknown')
+            self.assertNotIn('_market_stock_observation',item)
+
+    async def test_mixed_retailer_backlog_retains_unknown_and_held_survives_restart(self):
+        import main
+        from discovery_queue import DiscoveryQueue
+        url = 'https://electricviolinshop.com/products/zeta-strados-modern-5-gloss-white'
+        listing = {'url':url, 'id':'retail-233','title':'Zeta SV25 Strados Modern 5 string violin',
+                   'description':'A Zeta violin','source':'search'}
+        db = database.Database()
+        self.addCleanup(db.close)
+        namespace = 'search:Brave Search'
+        with DiscoveryQueue(namespace) as q:
+            q.put([listing])
+            claims = q.claim(1)
+        with patch('main.verify_offer', AsyncMock(return_value=('unknown','HTTP 429'))):
+            drops = {}
+            self.assertEqual(await main._verify_search_hits(claims,db,None,drops,namespace), [])
+            self.assertEqual(drops['availability_conflict'],1)
+        with DiscoveryQueue(namespace) as q:
+            self.assertEqual(q.conn.execute('SELECT count(*) FROM discovery_queue WHERE namespace=?',(namespace,)).fetchone()[0],1)
+        self.assertEqual(db.pending(),[])
+        key = stock.target(url)
+        stock.remember(key,'held',200)
+        stock.remember(key,'live',180)
+        self.assertEqual(stock.hold(url), 'held')
+        self.assertEqual(stock.hold(url+'-other'), '')
+        stock.remember(key,'live',201)
+        self.assertFalse(stock.hold(url))
+
     def test_rendered_deletion_pause_expiry_and_reopened_ad(self):
         for flag, verdict in [('showDeletedVeil','dead'),('adExpired','dead'),('showPausedVeil','unknown')]:
             state, data = self.examine(DE+'?utm_source=index', german({**LIVE, flag:'true'}))

@@ -252,6 +252,16 @@ def indexed_closed_reason(listing: dict) -> str:
 
 def availability_conflict(listing: dict, state: str) -> bool:
     from source_review import market_hold
+    from config import Config
+    from retail_catalog import product_key
+    if state in ('unknown', 'live') and Config.CONDITION == 'used':
+        key = product_key(listing.get('url', ''))
+        if key:
+            from filters import NEW_CONDITION_RX
+            condition = str(listing.get('condition') or '')
+            if (NEW_CONDITION_RX.search(condition) or condition == 'Condiție neconfirmată'
+                    or key not in (listing.get('_catalog_page_used'), listing.get('_catalog_native_used'))):
+                return True
     if state in ('unknown', 'live') and market_hold(listing.get('url', '')):
         return True
     from listing_feedback import ended_reason
@@ -605,6 +615,18 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
     if condition:
         listing['condition'] = condition
     primary_products = [product for product in products if is_primary_product(product,final_url,primary_title)]
+    if market and market[0] == 'Retail catalog':
+        from retail_catalog import page_evidence
+        market_status = page_evidence(main, final_url, market[1], listing, primary_products,
+                                      condition, condition_ambiguous, len(text) <= page_limit)
+        if market_status:
+            stock, message = market_status
+            if checked_at is not None:
+                listing['_market_stock_observation'] = (stock, checked_at)
+            if stock == 'held':
+                listing['_availability_conflict'] = message
+                return 'unknown', message
+
     def availability_code(offer):
         value = offer.get('availability', '')
         if original_mercari:
@@ -636,6 +658,9 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
                 and mercari_binds_stock(final_url, product, o, canonical) for o in offers):
             mercari_sold = True
     if all_closed:
+        if market and market[0] == 'Retail catalog':
+            listing['_availability_conflict'] = 'Comerciant: varianta consultată este indisponibilă'
+            return 'unknown', listing['_availability_conflict']
         if mercari_sold and type(checked_at) in (int, float):
             listing['_mercari_stock_observation'] = ('sold', checked_at)
         closed_reason = 'toate ofertele primare sunt încheiate/indisponibile'
@@ -745,6 +770,7 @@ async def verify_offer(listing: dict, client) -> tuple:
     closed = indexed_closed_reason(listing) or saved_indexed_closed_reason(listing)
     listing.pop('_mercari_stock_observation', None)
     listing.pop('_market_stock_observation', None)
+    listing.pop('_catalog_page_used', None)
     state, reason = await _verify_offer(listing, client)
     market = marketplace_status.target(listing.get('url', ''))
     if market:

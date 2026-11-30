@@ -113,6 +113,8 @@ class CollectionReaderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r.url.params['q'] for r in calls if r.url.path=='/search/suggest.json'],terms)
         self.assertEqual(len(items),1);self.assertIn('Case only has minor scuffs',items[0]['description'])
         self.assertEqual(items[0]['condition'],'Used')
+        from retail_catalog import product_key
+        self.assertEqual(items[0]['_catalog_native_used'], product_key(items[0]['url']))
         self.assertEqual(scraper.coverage_stats['private_us_attempts'],1)
         self.assertEqual(scraper.requests_recovered,1)
         self.assertNotIn('HTTP 429',scraper.health_error())

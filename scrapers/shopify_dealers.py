@@ -13,10 +13,13 @@ and keeps their trade-ins.
 
 import asyncio
 import logging
+import time
 import re
 from scrapers.base import BaseScraper, BROWSER_UA
 from filters import has_zeta_signal, has_violin_word
 from native_candidates import card_hints
+from retail_catalog import native_stock, native_used, product_key
+from marketplace_status import remember as remember_stock
 from keywords import market_queries
 
 log = logging.getLogger(__name__)
@@ -52,15 +55,17 @@ class ShopifyDealersScraper(BaseScraper):
             for label, base, country, collections, default_condition in STORES:
                 products = []
                 last_request = None
+                observed = None
 
                 async def fetch(url: str, params: dict):
-                    nonlocal last_request
+                    nonlocal last_request, observed
                     loop = asyncio.get_running_loop()
                     if last_request is not None:
                         wait = REQUEST_GAP_SECONDS - (loop.time() - last_request)
                         if wait > 0:
                             await asyncio.sleep(wait)
                     last_request = loop.time()
+                    observed = time.time()
                     self.record_discovery_query(f'{label} {url} {params!r}')
                     return await client.get(url, params=params)
 
@@ -81,6 +86,8 @@ class ShopifyDealersScraper(BaseScraper):
                         from shopify_reader import fetch_collection
                         try:
                             def attempted():
+                                nonlocal observed
+                                observed = time.time()
                                 self.coverage_stats['private_us_attempts'] += 1
                                 self.record_discovery_query(f'{label} collection={handle} private US recovery')
                             rows = await fetch_collection(base,handle,client=client,on_attempt=attempted)
@@ -99,7 +106,7 @@ class ShopifyDealersScraper(BaseScraper):
                         if not isinstance(p,dict):
                             self.content_failures.append(f'{label} invalid product record')
                             continue
-                        products.append({**p,'_collection':handle})
+                        products.append({**p,'_collection':handle,'_stock_observed':observed})
                 for term in market_queries(broad=True, limit=6):
                     try:
                         resp = await fetch(f"{base}/search/suggest.json", {
@@ -107,7 +114,7 @@ class ShopifyDealersScraper(BaseScraper):
                         })
                         if resp.status_code == 200:
                             for p in (((resp.json().get("resources") or {}).get("results") or {}).get("products") or []):
-                                products.append({**p, "_suggest_queries": [term]})
+                                products.append({**p, "_suggest_queries": [term], "_stock_observed": observed})
                         else:
                             log.warning("%s suggest '%s' HTTP %s", label, term, resp.status_code)
                     except Exception as e:
@@ -122,6 +129,12 @@ class ShopifyDealersScraper(BaseScraper):
                     pid = str(p.get("id") or "")
                     if not pid:
                         continue
+                    address = f"{base}/products/{p.get('handle') or ''}"
+                    key = product_key(address)
+                    if key and has_zeta_signal(' '.join(str(p.get(field) or '') for field in ('title','tags','body_html','body'))):
+                        observed_stock = native_stock(p)
+                        if observed_stock:
+                            remember_stock(('Retail catalog', key), observed_stock, p.get('_stock_observed'))
                     if pid not in merged:
                         merged[pid] = dict(p)
                         continue
@@ -186,13 +199,16 @@ class ShopifyDealersScraper(BaseScraper):
                     if price and not self._price_in_range(price):
                         continue
 
+                    address = f"{base}/products/{handle}"
+                    used_key = product_key(address) if native_used(p, title) else ''
                     results.append({
                         "id": unique_id,
                         "platform": label,
                         "title": title,
                         "price": price or "N/A",
                         "location": country,
-                        "url": f"{base}/products/{handle}",
+                        "url": address,
+                        **({"_catalog_native_used": used_key} if used_key else {}),
                         "description": body,
                         "condition": condition,
                         "seller": label,

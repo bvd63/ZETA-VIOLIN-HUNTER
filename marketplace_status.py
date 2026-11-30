@@ -4,6 +4,7 @@ import re
 from urllib.parse import unquote, urljoin, urlsplit
 
 from native_mail import item_key as mail_item_key
+from retail_catalog import product_key as retail_key
 from provider_state import observed_stock, record_stock
 
 PREFIX = 'availability:marketplace_item:'
@@ -14,6 +15,9 @@ VINTAGE_PATH = re.compile(r'/l/[\w-]+/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{1
 def target(url):
     if not isinstance(url, str):
         return None
+    retail = retail_key(url)
+    if retail:
+        return ('Retail catalog', retail)
     lower = url.lower()
     if not any(domain in lower for domain in ('kleinanzeigen.de', 'kijiji.ca', 'vintageandrare.com', 'vinted.')):
         return None
@@ -176,6 +180,8 @@ def inspect(soup, url, key, listing, *, complete=True):
         return 'mismatch', 'Adresă canonică nevalidă'
     if any(target(link) != key for link in canonicals):
         return 'mismatch', 'ID canonic diferit de cel al anunțului'
+    if key[0] == 'Retail catalog':
+        return None  # The shared Product/Offer parser supplies stock and condition.
     if key[0] == 'Vinted':
         from vinted_availability import inspect as inspect_vinted
         return inspect_vinted(soup, key, listing, bool(canonicals), complete)
