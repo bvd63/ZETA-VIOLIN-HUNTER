@@ -123,7 +123,7 @@ class CraigslistScraper(BaseScraper):
         seen_ids: set = set()
         candidates: list = []
         self.coverage_stats = {"detail_checked": 0, "detail_unverified": 0,
-                               "detail_dead": 0, "detail_deferred": 0}
+                               "detail_dead": 0, "detail_deferred": 0, "undecoded_rows": 0}
 
         async with self.make_client(timeout=15, follow_redirects=True, headers=HEADERS) as client:
             areas = await self._load_areas(client)
@@ -196,9 +196,16 @@ class CraigslistScraper(BaseScraper):
                             or (data['items'] is not None and not isinstance(data['items'],list))
                             or (data['items'] and not isinstance(data.get('decode'),dict))):
                         raise ValueError('invalid Craigslist search response')
-                    decoded = self._decode(data,host)
                     observation['raw_rows'] = len(data['items'] or [])
-                    if first_failure is not None:
+                    self.fetched += observation['raw_rows']
+                    decoded = self._decode(data,host)
+                    missing = observation['raw_rows'] - len(decoded)
+                    if missing:
+                        self.coverage_stats['undecoded_rows'] += missing
+                        error = f'{missing} of {observation["raw_rows"]} result rows unreadable'
+                    if payload.get('errors'):
+                        error = 'Craigslist reported an error in the search response' + (f'; {error}' if error else '')
+                    if first_failure is not None and not error:
                         if first_failure and first_failure in self.failures:
                             self.failures.remove(first_failure)
                         self.requests_recovered += 1
@@ -213,22 +220,22 @@ class CraigslistScraper(BaseScraper):
                     item["discovery_path"] = path
                 return decoded, ((area,query,path),error,delay)
 
-            async def run_batch(chunk, *, delayed=False):
+            def save_completed(tasks):
                 outcomes = []
-                for response in await asyncio.gather(*[fetch(a, q, p, delayed=delayed) for a, q, p in chunk],
-                                                    return_exceptions=True):
-                    if isinstance(response, BaseException):
+                cards = []
+                for task in tasks:
+                    if not task.done() or task.cancelled():
+                        continue  # stage_queries already retained the exact work.
+                    if error := task.exception():
                         self.content_failures.append('Craigslist batch interrupted; unfinished queries retained')
-                        log.warning('Craigslist batch item failed: %s',type(response).__name__)
+                        log.warning('Craigslist batch item failed: %s',type(error).__name__)
                         continue
-                    decoded,outcome = response
+                    decoded,outcome = task.result()
                     if outcome is not None:
                         outcomes.append(outcome)
-                    self.fetched += len(decoded)
                     for item in decoded:
                         if item["id"] in seen_ids:
                             continue
-                        seen_ids.add(item["id"])
                         title = item["title"]
                         if is_other_brand(title) or has_noise(title):
                             continue
@@ -236,12 +243,26 @@ class CraigslistScraper(BaseScraper):
                         # Zeta is only in its inventory, not in its title.
                         if (has_zeta_signal(title) or item["discovery_path"] == "sss"
                                 or has_violin_word(title)):
-                            candidates.append(item)
-                # Keep cards and exact unfinished requests across process exits.
-                from discovery_queue import DiscoveryQueue
-                with DiscoveryQueue(self.name) as queue:
-                    queue.put(candidates)
+                            # A generic music-category hit may have appeared earlier.
+                            # Deduplicate only after a query qualifies the posting.
+                            seen_ids.add(item["id"])
+                            item["_discovery_priority"] = (0 if is_zeta_violin(title) else
+                                1 if SALE_EVENT_RX.search(title) else 2)
+                            cards.append(item)
+                if cards:
+                    from discovery_queue import DiscoveryQueue
+                    with DiscoveryQueue(self.name) as queue:
+                        queue.put(cards)
+                    candidates.extend(cards)
+                # Save candidate cards before acknowledging their completed searches.
                 finish_queries(outcomes)
+
+            async def run_batch(chunk, *, delayed=False):
+                tasks = [asyncio.create_task(fetch(a, q, p, delayed=delayed)) for a, q, p in chunk]
+                try:
+                    await asyncio.gather(*tasks, return_exceptions=True)
+                finally:
+                    save_completed(tasks)
 
             for start in range(0, len(work), 200):
                 await run_batch(work[start:start + 200])
@@ -300,9 +321,6 @@ class CraigslistScraper(BaseScraper):
             candidates.sort(key=lambda x: 0 if is_zeta_violin(x["title"]) else
                             1 if SALE_EVENT_RX.search(x["title"]) else
                             2 if has_violin_word(x["title"]) else 3)
-            for item in candidates:
-                item["_discovery_priority"] = (0 if is_zeta_violin(item["title"]) else
-                    1 if SALE_EVENT_RX.search(item["title"]) else 2)
             to_enrich, deferred = stage(self.name, candidates, MAX_ENRICH)
             self.coverage_stats["detail_deferred"] = deferred
             self.coverage_stats["areas"] = len(areas)
@@ -357,15 +375,15 @@ class CraigslistScraper(BaseScraper):
             if not isinstance(it, list) or len(it) < 5:
                 continue
             title = it[-1] if isinstance(it[-1], str) else ""
-            if not title or not isinstance(it[0], int):
+            if not title or type(it[0]) is not int:
                 continue
             posting_id = min_posting_id + it[0]
             token = slug = price = image = ""
             for x in it:
                 if isinstance(x, list) and x:
-                    if x[0] == 13 and len(x) > 1:
+                    if x[0] == 13 and len(x) > 1 and type(x[1]) in (str, int):
                         token = str(x[1])
-                    elif x[0] == 6 and len(x) > 1:
+                    elif x[0] == 6 and len(x) > 1 and type(x[1]) in (str, int):
                         slug = str(x[1])
                     elif x[0] == 10 and len(x) > 1:
                         price = str(x[1])
@@ -388,8 +406,11 @@ class CraigslistScraper(BaseScraper):
                 pass
 
             posted = ""
-            if isinstance(it[1], int) and min_posted:
-                posted = datetime.fromtimestamp(min_posted + it[1], tz=timezone.utc).strftime("%Y-%m-%d")
+            if type(it[1]) is int and type(min_posted) is int and min_posted:
+                try:
+                    posted = datetime.fromtimestamp(min_posted + it[1], tz=timezone.utc).strftime("%Y-%m-%d")
+                except (ValueError, OverflowError, OSError):
+                    pass  # The optional date cannot invalidate this or its sibling postings.
 
             out.append({
                 "id": self._make_id("craigslist", str(posting_id)),

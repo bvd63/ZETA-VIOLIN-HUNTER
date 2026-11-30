@@ -202,6 +202,81 @@ class CraigslistTests(unittest.TestCase):
         self.assertIn("Zeta Music Systems", found[0]["description"])
         self.assertGreater(len(found[0]["description"]), 600)
 
+    def test_generic_posting_later_matched_by_model_query_gets_its_body_checked(self):
+        self.isolated_search_history()
+        queries=CraigslistScraper.plan_queries()
+        def response(key, attempt):
+            rows=[compact('Studio equipment')] if key[1] in (queries[2][0],queries[3][0]) else []
+            return httpx.Response(200,json={'data':{'decode':{},'items':rows}})
+        scraper,requests,found=self.run_unsupported(['US'],response)
+        self.assertEqual(len(requests),4)
+        self.assertEqual(len(found),1)
+        self.assertEqual(found[0]['discovery_path'],'sss')
+        self.assertEqual(scraper.coverage_stats['detail_checked'],1)
+
+    def test_mixed_response_saves_good_cards_and_retains_only_the_incomplete_search(self):
+        from craigslist_queries import stage_queries
+        self.isolated_search_history()
+        q=CraigslistScraper.plan_queries()[0][0]
+        def response(key,attempt):
+            first=compact('Zeta JV5'); first[1]=10**30
+            malformed=compact('Second violin',2); malformed[6]=[13,None]
+            rows=[first,malformed] if key[1]==q else []
+            return httpx.Response(200,json={'data':{'decode':{'minPostedDate':1000},'items':rows}})
+        scraper,_,found=self.run_unsupported(['US'],response)
+        self.assertEqual([(item['title'],item['date_posted']) for item in found],[('Zeta JV5','')])
+        self.assertEqual((scraper.fetched,scraper.coverage_stats['undecoded_rows']), (2,1))
+        self.assertEqual((scraper.coverage_stats['search_valid'],scraper.coverage_stats['search_failed']), (3,1))
+        pending=list(stage_queries([]).values())
+        self.assertEqual([p['work'][1] for p in pending],[q])
+
+    def test_cancellation_keeps_already_received_posting_and_unfinished_exact_queries(self):
+        from craigslist_queries import stage_queries
+        from discovery_queue import DiscoveryQueue
+        self.isolated_search_history()
+        scraper=CraigslistScraper()
+        scraper.reset_health()
+        first=scraper.plan_queries()[0][0]
+        async def exercise():
+            decoded=asyncio.Event()
+            never=asyncio.Event()
+            async def handler(request):
+                if request.url.path=='/Areas':
+                    return httpx.Response(200,json=[{'AreaID':18,'Hostname':'phoenix','Country':'US'}])
+                if request.url.params['query']==first:
+                    return httpx.Response(200,json={'data':{'decode':{},'items':[compact('Zeta Jazz Fusion')]}})
+                await never.wait()
+            original_decode=scraper._decode
+            def observe(data,host):
+                rows=original_decode(data,host)
+                decoded.set()
+                return rows
+            original_client=scraper.make_client
+            with patch.object(scraper,'make_client',side_effect=lambda **kw:original_client(transport=httpx.MockTransport(handler),**kw)), \
+                 patch.object(scraper,'_decode',side_effect=observe):
+                task=asyncio.create_task(scraper.search())
+                try:
+                    await asyncio.wait_for(decoded.wait(),timeout=3)
+                finally:
+                    task.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+        asyncio.run(exercise())
+        with DiscoveryQueue('Craigslist') as queue:
+            self.assertEqual([row['title'] for row in queue.claim(10)],['Zeta Jazz Fusion'])
+        self.assertEqual({p['work'][1] for p in stage_queries([]).values()},
+                         {q for q,_ in scraper.plan_queries() if q!=first})
+
+    def test_http_200_with_provider_error_is_not_a_valid_empty_search(self):
+        self.isolated_search_history()
+        def response(key, attempt):
+            return httpx.Response(200,json={'errors':[{'code':0,'message':'That url is unsupported'}],
+                                            'data':{'items':[]}})
+        scraper,requests,found=self.run_unsupported(['US'],response)
+        self.assertEqual((len(requests),len(found)), (4,0))
+        stats=scraper.coverage_stats
+        self.assertEqual((stats['search_valid'],stats['search_failed'],stats['search_pending']), (0,4,4))
+
     def test_generic_estate_title_and_unrelated_goods_keep_explicit_zeta(self):
         future = (datetime.now(timezone.utc) + timedelta(days=5)).date().isoformat()
         body = "GLASSWARE, JACKETS, SKIS, PEDALS, ELECTRICAL ZETA VIOLIN, FURNITURE"
