@@ -1,13 +1,14 @@
 """Offline discovery regressions: full bodies, mixed sales, expiry and API budgets."""
 
 import asyncio
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 from bs4 import BeautifulSoup
@@ -18,7 +19,7 @@ from config import Config
 import database
 database.DB_PATH = os.environ["DB_PATH"]
 from filters import classify
-from scrapers.craigslist import CraigslistScraper, MAX_ENRICH
+from scrapers.craigslist import CraigslistScraper, MAX_ENRICH, SAPI_URL, UNSUPPORTED_RETRY_LIMIT
 from scrapers.brave import BraveScraper
 from scrapers.google import GoogleScraper, US_PRIORITY_QUERIES, GLOBAL_QUERIES, SITE_GROUPS, MATRIX_KEYWORDS
 from offer_verifier import inspect_page
@@ -81,6 +82,110 @@ class CraigslistTests(unittest.TestCase):
         self.assertEqual([r.url.params["searchPath"] for r in searches].count("sss"), 3)
         self.assertEqual(scraper.coverage_stats["areas"], 1)
         self.assertIn("violin", searches[0].url.params["query"])
+
+    def run_unsupported(self, countries, reply, scraper=None):
+        scraper = scraper or CraigslistScraper()
+        scraper.reset_health()
+        areas = [{'AreaID': n + 1, 'Hostname': f'fixture{n}', 'Country': country}
+                 for n, country in enumerate(countries)]
+        requests, counts = [], Counter()
+        def handler(req):
+            if req.url.path == '/Areas':
+                return httpx.Response(200, json=areas)
+            if not req.url.path.endswith('/search/full'):
+                return httpx.Response(200, text=page('Used Zeta electric violin in excellent condition.'))
+            key = (int(req.url.params['batch'].split('-')[0]), req.url.params['query'])
+            requests.append(key)
+            counts[key] += 1
+            return reply(key, counts[key])
+        original = scraper.make_client
+        with patch.object(scraper, 'make_client', side_effect=lambda **kw:
+                          original(transport=httpx.MockTransport(handler), **kw)), \
+             patch('scrapers.craigslist.asyncio.sleep', new_callable=AsyncMock):
+            items = asyncio.run(scraper.search())
+        return scraper, requests, items
+
+    def isolated_search_history(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.enterContext(patch.object(database, 'DB_PATH', str(Path(folder.name) / 'fixture.db')))
+
+    @staticmethod
+    def unsupported():
+        return httpx.Response(400, json={'errors': [{'code': 0, 'message': 'That url is unsupported '}]})
+
+    def test_exact_unsupported_response_only(self):
+        request = httpx.Request('GET', SAPI_URL)
+        error = {'code': 0, 'message': 'That url is unsupported '}
+        for payload in ({}, {'errors': error}, {'errors': [error, error]}, {'errors': ['That url is unsupported']},
+                        {'errors': [{**error, 'code': False}]}, {'errors': [{**error, 'code': 1}]},
+                        {'errors': [{**error, 'message': 'unsupported country'}]}):
+            self.assertFalse(CraigslistScraper._unsupported_search(httpx.Response(400, json=payload, request=request)))
+        for code, headers, endpoint in ((429, {}, SAPI_URL), (400, {'Retry-After':'10'}, SAPI_URL),
+                                       (400, {}, 'https://example.com/web/v8/postings/search/full')):
+            response = httpx.Response(code, json={'errors':[error]}, headers=headers,
+                                      request=httpx.Request('GET', endpoint))
+            self.assertFalse(CraigslistScraper._unsupported_search(response))
+
+    def test_delayed_unsupported_only_after_all_original_queries_and_collects_recovered_violin(self):
+        from craigslist_queries import pending_count
+        self.isolated_search_history()
+        query = CraigslistScraper.plan_queries()[0][0]
+        def response(key, attempt):
+            if key[1] == query:
+                if attempt == 1 or key[0] == 2:
+                    return self.unsupported()
+                return httpx.Response(200, json={'data':{'items':[compact('Zeta JV5 violin')], 'decode':{}}})
+            return httpx.Response(200, json={'data':{'items':[]}})
+        scraper, requests, found = self.run_unsupported(['US','CA'], response)
+        self.assertEqual((len(set(requests[:8])), len(requests), len(found)), (8,10,1))
+        coverage = scraper.coverage_stats
+        stats = coverage['unsupported_400_retry']
+        self.assertEqual((stats['attempted'], stats['recovered'], stats['failed']), (2,1,1))
+        self.assertEqual((coverage['search_valid'], coverage['search_failed'], pending_count()), (7,1,1))
+        self.assertEqual(coverage['search_regions']['US']['unsupported_400_recovered'],1)
+        self.assertEqual(coverage['search_regions']['CA']['unsupported_400_failed'],1)
+        self.assertEqual(coverage['failed_searches'][0]['attempts'],2)
+
+    def test_unsupported_budget_preserves_every_query_and_rotates_pending_jobs(self):
+        from craigslist_queries import pending_count
+        self.isolated_search_history()
+        countries = ['US'] * 8 + ['CA'] * 2
+        total = 4 * len(countries)
+        reply = lambda key, attempt: self.unsupported()
+        first, calls, _ = self.run_unsupported(countries, reply)
+        self.assertEqual(len(set(calls[:total])),total)
+        self.assertEqual(len(calls), total + UNSUPPORTED_RETRY_LIMIT)
+        self.assertEqual(pending_count(), total)
+        held = set(calls[:total]) - set(calls[total:])
+        self.assertEqual(first.coverage_stats['unsupported_400_retry']['deferred_by_limit'],len(held))
+        # A whole-source replay in the same cycle has no new bonus allowance.
+        again, calls, _ = self.run_unsupported(countries, reply, first)
+        self.assertEqual(len(calls), total)
+        self.assertEqual(again.coverage_stats['unsupported_400_retry']['already_retried'], UNSUPPORTED_RETRY_LIMIT)
+        second, calls, _ = self.run_unsupported(countries, reply)
+        self.assertTrue(held.issubset(set(calls[total:])))
+        self.assertEqual(second.coverage_stats['search_failed'],total)
+        self.assertEqual(pending_count(),total)
+
+    def test_no_retry_chain_and_new_429_preserves_cooldown(self):
+        from craigslist_queries import stage_queries
+        self.isolated_search_history()
+        first, second = (q for q, _ in CraigslistScraper.plan_queries()[:2])
+        def response(key, attempt):
+            if key[1] == first:
+                return httpx.Response(403) if attempt == 1 else self.unsupported()
+            if key[1] == second:
+                return self.unsupported() if attempt == 1 else httpx.Response(429, headers={'Retry-After':'7200'})
+            return httpx.Response(200, json={'data':{'items':[]}})
+        scraper, requests, _ = self.run_unsupported(['US'],response)
+        self.assertEqual(len(requests),6)
+        self.assertEqual(scraper.coverage_stats['unsupported_400_retry']['eligible'],1)
+        due = next(x['due'] for x in stage_queries([]).values() if x['error']=='HTTP 429')
+        later, requests, _ = self.run_unsupported(['US'], lambda *_: httpx.Response(200,json={'data':{'items':[]}}))
+        self.assertEqual(len(requests),3)
+        self.assertEqual(later.coverage_stats['search_deferred'],1)
+        self.assertEqual(next(iter(stage_queries([]).values()))['due'],due)
 
     def test_deferred_details_resume_when_next_index_is_empty(self):
         _, first, _ = self.search([f"Zeta Strados electric violin {i}" for i in range(5)], {}, cap=2)

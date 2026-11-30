@@ -119,7 +119,7 @@ class AlertReceipts:
         now = time.time() if now is None else now
         self.conn.execute(f"""UPDATE alert_receipts SET
             delivered_at=coalesce(delivered_at,?), message_id=?,
-            next_reminder=CASE WHEN delivered_at IS NULL AND acknowledged_at IS NULL AND {OPEN_ALERT} AND NOT source_review_held(url)
+            next_reminder=CASE WHEN delivered_at IS NULL AND acknowledged_at IS NULL AND {OPEN_ALERT} AND NOT owner_review_held(url)
                 THEN ? ELSE next_reminder END WHERE id=?""",
             (now, message_id, now + Config.ALERT_FIRST_REMINDER_MINUTES * 60, receipt_id))
         self.conn.commit()
@@ -161,7 +161,9 @@ class AlertReceipts:
         from listing_feedback import ended_reason
         row = self.conn.execute(f"SELECT url FROM alert_receipts WHERE id=? AND acknowledged_at IS NULL AND {OPEN_ALERT}",
                                 (receipt_id,)).fetchone()
-        return row is not None and not hold_reason(row[0]) and not ended_reason(row[0],self.conn)
+        from mercari_availability import negative as mercari_negative
+        return (row is not None and not hold_reason(row[0]) and not ended_reason(row[0], self.conn)
+                and not mercari_negative(row[0], self.conn))
 
     def claim_due(self, chat_id: str, now: float = None, limit: int = 5) -> list:
         """Short persisted lease prevents concurrent/restarted workers duplicating a batch."""
@@ -221,7 +223,7 @@ class AlertReceipts:
             rows = self.conn.execute(f"""SELECT id,url,text,push_attempts FROM alert_receipts WHERE chat_id=?
                 AND acknowledged_at IS NULL AND push_next_attempt<=?
                 AND {OPEN_ALERT} AND NOT source_review_held(url)
-                AND (push_receipt IS NULL OR push_expires<=?) ORDER BY push_next_attempt LIMIT 5""",
+                AND (push_receipt IS NULL OR push_closed IS NOT NULL OR push_expires<=?) ORDER BY push_next_attempt LIMIT 5""",
                 (str(chat_id), now, now)).fetchall()
             self.conn.executemany("UPDATE alert_receipts SET push_next_attempt=? WHERE id=?",
                                    [(now + 600, row[0]) for row in rows])
@@ -246,19 +248,26 @@ class AlertReceipts:
         # Save even if acknowledgement raced the network request: the next tick
         # must know the receipt so it can cancel the remote alarm.
         self.conn.execute(f"""UPDATE alert_receipts SET push_receipt=?,push_expires=?,push_closed=NULL,
-            push_next_attempt=CASE WHEN acknowledged_at IS NULL AND {OPEN_ALERT} AND NOT source_review_held(url) THEN ? ELSE NULL END WHERE id=?""",
+            push_next_attempt=CASE WHEN acknowledged_at IS NULL AND {OPEN_ALERT} AND NOT owner_review_held(url) THEN ? ELSE NULL END WHERE id=?""",
             (receipt, expires, expires, receipt_id))
         self.conn.commit()
 
     def push_finished(self, receipt_id: str) -> None:
-        self.conn.execute("UPDATE alert_receipts SET push_closed=? WHERE id=?", (time.time(), receipt_id))
+        from source_review import bind
+        bind(self.conn, include_ended=True)
+        now = time.time()
+        # A confirmed cancellation ends this remote Pushover emergency. The
+        # due slot stays paused by the market guard until the item reopens.
+        self.conn.execute(f"""UPDATE alert_receipts SET push_closed=?, push_next_attempt=CASE
+            WHEN acknowledged_at IS NULL AND {OPEN_ALERT} AND NOT owner_review_held(url) AND source_review_held(url) THEN ?
+            ELSE push_next_attempt END WHERE id=?""", (now, now, receipt_id))
         self.conn.commit()
 
     def push_failed(self, receipt_id: str) -> None:
         from source_review import bind
         bind(self.conn,include_ended=True)
         self.conn.execute(f"""UPDATE alert_receipts SET
-            push_next_attempt=CASE WHEN acknowledged_at IS NULL AND {OPEN_ALERT} AND NOT source_review_held(url) THEN ? ELSE NULL END,
+            push_next_attempt=CASE WHEN acknowledged_at IS NULL AND {OPEN_ALERT} AND NOT owner_review_held(url) THEN ? ELSE NULL END,
             push_closed=CASE WHEN push_attempts>0 AND (acknowledged_at IS NOT NULL OR NOT ({OPEN_ALERT}) OR source_review_held(url))
                 THEN NULL ELSE push_closed END WHERE id=?""", (time.time() + 300, receipt_id))
         self.conn.commit()

@@ -66,8 +66,13 @@ def bind(conn, *, include_ended=False) -> dict:
     if include_ended:
         from listing_feedback import active_ended
         offers.update({key:'owner marked ended' for key in active_ended(conn)})
-    conn.create_function('source_review_held',1,
-        lambda url:int(bool(holds.get(host(url),'') or listing_hold(url,offers))),deterministic=True)
+    from mercari_availability import negative as mercari_negative
+    def owner_held(url):
+        return bool(holds.get(host(url), '') or listing_hold(url, offers))
+
+    conn.create_function('owner_review_held', 1, owner_held, deterministic=True)
+    conn.create_function('source_review_held', 1,
+        lambda url: int(owner_held(url) or bool(include_ended and mercari_negative(url, conn))))
     return holds
 
 

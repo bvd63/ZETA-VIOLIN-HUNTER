@@ -16,3 +16,7 @@ Cititorul examinează dosarul la fiecare trei minute. Acceptă linkuri individua
 Pentru același ID de pe aceeași platformă se păstrează primele observații ale celor două căi și starea la livrarea Telegram. Timpul măsurat pornește când botul observă oferta. Indicatorii includ observațiile înregistrate după activarea acestei versiuni. Absența unei perechi poate însemna că a doua cale încă nu a observat oferta. O identitate confirmată cu disponibilitate incertă urmează politica de reverificare și etichetare. O ofertă vândută sau rezervată este oprită.
 
 Un colector poate returna și o pistă salvată anterior. Pentru o concluzie despre prospețimea căutării se verifică separat interogările efectiv executate în tura respectivă.
+
+Pe Mercari Japonia, stările „vândut” și „în tranzacție” se păstrează pentru ID-ul exact al ofertei. O pistă mai veche pentru același ID poate reveni în coadă. Înainte de alertă și de reamintire, botul verifică ultima stare cunoscută. O dovadă ulterioară directă de disponibilitate pe același ID poate redeschide oferta. Raportul arată separat câte pagini conțin mai multe rânduri decât totalul declarat de Mercari pentru termenul căutat. Apartenența acelor rânduri la căutare rămâne incertă.
+
+Pe Craigslist, după cele patru căutări programate pentru fiecare zonă, botul poate relua până la 32 de cereri care au primit răspunsul temporar „That url is unsupported”. Cererile restante se păstrează în SQLite. Raportul arată câte au fost reluate și câte au furnizat apoi un răspuns valid, separat pentru SUA și Canada.

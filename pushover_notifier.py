@@ -89,9 +89,13 @@ class PushoverNotifier:
                     continue
                 # Cancel by tag before replacing an expired/uncertain emergency
                 # so there can never intentionally be two active alarms/event.
-                if alert["attempts"] and not await self.cancel(alert["id"]):
-                    receipts.push_failed(alert["id"])
-                    continue
+                if alert["attempts"]:
+                    if not await self.cancel(alert["id"]):
+                        receipts.push_failed(alert["id"])
+                        continue
+                    # The item may have closed while awaiting cancellation.
+                    if not receipts.is_pending(alert["id"]):
+                        continue
                 if not reserve("pushover", 1, 9000, 300):
                     receipts.push_failed(alert["id"])
                     write("pushover:health", {"error": "bot message reservation limit", "checked": time.time()})

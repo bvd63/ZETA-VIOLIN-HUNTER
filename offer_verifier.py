@@ -241,6 +241,9 @@ def indexed_closed_reason(listing: dict) -> str:
 
 
 def availability_conflict(listing: dict, state: str) -> bool:
+    from mercari_availability import negative as mercari_negative
+    if state in ('unknown', 'live') and mercari_negative(listing.get('url', '')):
+        return True
     from listing_feedback import ended_reason
     if state in ('unknown','live') and ended_reason(listing.get('url','')):
         return True
@@ -400,6 +403,10 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
         target = item_key(listing.get('url', ''))
         if not target or item_key(final_url) != target:
             return 'unknown', 'Alertă nativă: pagina nu corespunde anunțului original'
+    from mercari_availability import binds_stock as mercari_binds_stock, conflicting_stock, item_key as mercari_key, stock_code
+    original_mercari = mercari_key(listing.get('url', ''))
+    if original_mercari and mercari_key(final_url) != original_mercari:
+        return 'unknown', 'Mercari JP: redirecționare către alt anunț'
     original_offerup = _offerup_item_id(listing.get('url', ''))
     if original_offerup and _offerup_item_id(final_url) != original_offerup:
         return 'unknown', 'OfferUp: redirecționare către alt anunț; necesită reverificare'
@@ -417,7 +424,10 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
     # Its actual item and empty-results banners are interpreted in their own DOM below.
     reason = looks_dead(status, listing["url"], final_url,
                         '' if original_mercatino or known_collection_url(final_url) or listing.get('_native_mail') else text)
-    if reason:
+    # A terminal phrase can coexist with a provider-bound SoldOut payload.
+    # Keep the original verdict but capture that stronger evidence first.
+    mercari_text_closed = bool(reason and original_mercari and status in (200, 203))
+    if reason and not mercari_text_closed:
         return "dead", reason
     if status >= 400:
         return "unknown", f"HTTP {status}; disponibilitatea nu poate fi verificată"
@@ -514,8 +524,20 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
     if condition:
         listing['condition'] = condition
     primary_products = [product for product in products if is_primary_product(product,final_url,primary_title)]
+    def availability_code(offer):
+        value = offer.get('availability', '')
+        if original_mercari:
+            return stock_code(value)
+        return str(value).rsplit('/', 1)[-1].lower()
+
     closed_codes = ('soldout','outofstock','discontinued')
     all_closed = bool(primary_products)
+    mercari_sold = False
+    canonical_tag = soup.select_one('head link[rel~="canonical"][href]') if original_mercari else None
+    canonical = canonical_tag['href'] if canonical_tag else ''
+    if original_mercari and conflicting_stock(final_url, primary_products, canonical):
+        listing['_availability_conflict'] = 'Mercari JP: stări contradictorii pentru aceeași ofertă'
+        return 'unknown', listing['_availability_conflict']
     for product in primary_products:
         offers = product.get("offers") or []
         if isinstance(offers, dict):
@@ -523,9 +545,17 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
         if not isinstance(offers,list):
             offers = []
         all_closed &= bool(offers) and all(isinstance(offer,dict) and not offer.get('offers')
-                    and str(offer.get('availability','')).rsplit('/',1)[-1].lower() in closed_codes for offer in offers)
+                    and availability_code(offer) in closed_codes for offer in offers)
+        if original_mercari and offers and all(isinstance(o, dict) and not o.get('offers')
+                and availability_code(o) == 'soldout'
+                and mercari_binds_stock(final_url, product, o, canonical) for o in offers):
+            mercari_sold = True
     if all_closed:
+        if mercari_sold and type(checked_at) in (int, float):
+            listing['_mercari_stock_observation'] = ('sold', checked_at)
         return 'dead','toate ofertele primare sunt încheiate/indisponibile'
+    if mercari_text_closed:
+        return 'dead', reason
     for product in primary_products:
         name = str(product.get("name") or "")
         offers = product.get("offers") or []
@@ -535,7 +565,7 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
         for offer in offers:
             if not isinstance(offer,dict):
                 continue
-            availability = str(offer.get("availability", "")).rsplit("/", 1)[-1].lower()
+            availability = availability_code(offer)
             if availability in closed_codes and not offer.get('offers'):
                 continue  # Another associated offer can still be available.
             if name:
@@ -559,6 +589,11 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
                     return 'unknown', 'condiție nou/folosit neconfirmată; date incomplete sau contradictorii'
                 if availability in ('instock','limitedavailability','preorder') and type(checked_at) in (int,float):
                     listing['_primary_available_at']=checked_at
+                    if original_mercari and availability in ('instock', 'limitedavailability'):
+                        # Matching an H1 alone or a cached price is insufficient
+                        # to reopen a previously closed marketplace item.
+                        if mercari_binds_stock(final_url, product, offer, canonical):
+                            listing['_mercari_stock_observation'] = ('live', checked_at)
                 return "live", "instrument cu ofertă structurată"
     if original_mercatino and not (primary_products and main.name == 'main'):
         return 'unknown', 'Mercatino: lipsesc detaliile primare ale anunțului'
@@ -605,7 +640,26 @@ async def verify_offer(listing: dict, client) -> tuple:
     listing.pop('_availability_conflict', None)
     remember_indexed_closed(listing)
     closed = indexed_closed_reason(listing) or saved_indexed_closed_reason(listing)
+    listing.pop('_mercari_stock_observation', None)
     state, reason = await _verify_offer(listing, client)
+    from mercari_availability import item_key as mercari_key, negative as mercari_negative, record as mercari_record
+    mercari = mercari_key(listing.get('url', ''))
+    observation = listing.pop('_mercari_stock_observation', None)
+    if mercari and state == 'unknown' and listing.get('_availability_conflict'):
+        return state, reason
+    if mercari and observation:
+        stock, checked = observation
+        mercari_record({mercari: stock}, checked)
+        if stock == 'sold' and not mercari_negative(listing['url']):
+            listing['_availability_conflict'] = 'Mercari JP: stări primare contradictorii; reverificare necesară'
+            return 'unknown', listing['_availability_conflict']
+    if mercari and state in ('live', 'unknown'):
+        closure = mercari_negative(listing['url'])
+        if closure == 'sold':
+            return 'dead', 'Mercari JP: vândut conform stării primare a aceluiași ID'
+        if closure == 'trading':
+            listing['_availability_conflict'] = 'Mercari JP: tranzacție în curs pentru același ID'
+            return 'unknown', listing['_availability_conflict']
     if state=='live':
         from listing_feedback import clear_ended_with_primary
         clear_ended_with_primary(listing.get('url',''),listing.get('_primary_available_at'))
@@ -823,7 +877,11 @@ async def _verify_offer(listing: dict, client) -> tuple:
             pass
     try:
         current = url
+        from mercari_availability import item_key as mercari_key
+        original_mercari = mercari_key(url)
         for _ in range(5):
+            if original_mercari and mercari_key(current) != original_mercari:
+                return 'unknown', 'Mercari JP: redirecționare către alt anunț'
             if original_mercatino and mercatino_item_id(current) != original_mercatino:
                 return 'unknown', 'Mercatino: redirecționare către alt anunț'
             if listing.get('_native_mail'):
@@ -862,7 +920,7 @@ async def _verify_offer(listing: dict, client) -> tuple:
                 current = destination
                 continue
             state, reason = inspect_page(listing, response.text, response.status_code, current,checked_at=response_started)
-            if state == 'unknown' and listing.get('_native_mail') and listing.get('_availability_conflict'):
+            if state == 'unknown' and (original_mercari or listing.get('_native_mail')) and listing.get('_availability_conflict'):
                 # A fresh primary reservation overrides older fallback/cache content.
                 return state, reason
             if (state == 'unknown' and (urlsplit(current).hostname or '').lower()

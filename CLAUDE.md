@@ -9,6 +9,8 @@ Mercatino Musicale adds a public search for used violins and violas in Italy. It
 
 Mercari JP records an outcome for each original keyword. Reverb seller-origin filtering uses the listing location or shop address. Shipping rates describe destinations. Jazz/JV model evidence in a primary description can raise verification priority independently of the model year.
 
+Mercari first-party sold/trading observations persist across saved candidates and notification retries, scoped to the exact item and observation time. Craigslist completes its original area/query matrix before retrying up to 32 exact HTTP 400 unsupported-URL search responses per cycle. Check the per-region recovery and pending counts.
+
 The optional dedicated IMAP inbox supplies individual public marketplace links to primary verification, owner feedback, delivery and reminders. Private status records first observed mail and collector times and actual Telegram acceptance where available. See [second-hand discovery and setup](docs/secondhand-discovery.md).
 
 ---

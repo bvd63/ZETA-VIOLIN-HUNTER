@@ -58,6 +58,8 @@ STATIC_AREAS = [
 
 # Max posting pages fetched per cycle (full descriptions)
 MAX_ENRICH = 150
+UNSUPPORTED_RETRY_LIMIT = 32
+UNSUPPORTED_RETRY_DELAY = 5
 SALE_EVENT_RX = re.compile(r"\b(?:estate|garage|yard|moving|rummage)\s+sales?\b", re.I)
 
 HEADERS = {
@@ -70,6 +72,28 @@ HEADERS = {
 
 class CraigslistScraper(BaseScraper):
     name = "Craigslist"
+
+    def __init__(self):
+        # A scraper instance belongs to one cycle, including any whole-source retry.
+        self._unsupported_retried = set()
+
+    @staticmethod
+    def _unsupported_search(response: httpx.Response) -> bool:
+        """The same public URL sometimes returns this exact error, then a valid page."""
+        if (response.status_code != 400 or response.request.url.host != 'sapi.craigslist.org'
+                or response.request.url.path != '/web/v8/postings/search/full'
+                or 'Retry-After' in response.headers):
+            return False
+        try:
+            payload = response.json()
+        except ValueError:
+            return False
+        errors = payload.get('errors') if isinstance(payload, dict) else None
+        if not isinstance(errors, list) or len(errors) != 1 or not isinstance(errors[0], dict):
+            return False
+        error = errors[0]
+        return (type(error.get('code')) is int and error['code'] == 0
+                and str(error.get('message', '')).strip() == 'That url is unsupported')
 
     @staticmethod
     def _missing_posting(response: httpx.Response) -> bool:
@@ -112,6 +136,8 @@ class CraigslistScraper(BaseScraper):
             queries = self.plan_queries()
             work = [(area, q, path) for area in areas for q, path in queries]
             pending = stage_queries(work)
+            unsupported = {}
+            observations = {}
             planned_keys = {query_key(w) for w in work}
             extras = [v['work'] for key,v in sorted(pending.items(),key=lambda kv:kv[1].get('last_attempt',0))
                       if key not in planned_keys and v.get('due',0)<=time.time()][:8]
@@ -121,10 +147,13 @@ class CraigslistScraper(BaseScraper):
                                        search_regions={}, failed_searches=[], query_definitions=queries)
             log.info(f"Craigslist: {len(areas)} areas × {len(queries)} queries = {len(work)} requests")
 
-            async def fetch(area: tuple, query: str, path: str) -> list:
+            async def fetch(area: tuple, query: str, path: str, *, delayed=False) -> tuple:
                 area_id, host, country = area
-                observation = {'area':area_id,'host':host,'country':country,'query':query,'path':path,'attempts':0}
-                saved = pending.get(query_key((area,query,path)),{})
+                work_item = (area, query, path)
+                key = query_key(work_item)
+                observation = observations.setdefault(key, {'area':area_id,'host':host,'country':country,
+                                                            'query':query,'path':path,'attempts':0})
+                saved = pending.get(key,{})
                 if saved.get('error')=='HTTP 429' and saved.get('due',0)>time.time():
                     self.coverage_stats['search_deferred'] += 1
                     region = self.coverage_stats['search_regions'].setdefault(country,{'attempted':0,'valid':0,'failed':0,'deferred':0})
@@ -133,23 +162,28 @@ class CraigslistScraper(BaseScraper):
                     return [],None  # do not move the existing due timestamp
                 async with sem:
                     resp = None
-                    first_failure = None
-                    for attempt in range(2):
+                    first_failure = 'HTTP 400 (sapi.craigslist.org)' if delayed else None
+                    for attempt in range(1 if delayed else 2):
                         observation['attempts'] += 1
-                        self.record_discovery_query(f'country={country} area={area_id} host={host} path={path} attempt={attempt+1} {query}')
+                        self.record_discovery_query(f'country={country} area={area_id} host={host} path={path} attempt={observation["attempts"]} {query}')
                         try:
                             resp = await client.get(SAPI_URL, params={
-                                'batch':f'{area_id}-0-360-0-0','cc':country,'lang':'en','query':query,'searchPath':path})
+                                'batch':f'{area_id}-0-360-0-0','cc':country,'lang':'en','query':query,'searchPath':path},
+                                timeout=5 if delayed else 15)
                             observation['http'] = resp.status_code
-                            if resp.status_code not in (403,408,500,502,503,504) or attempt:
+                            if not delayed and not attempt and self._unsupported_search(resp):
+                                unsupported[key] = (work_item, time.monotonic())
+                                observation['initial_unsupported_400'] = True
+                            if delayed or resp.status_code not in (403,408,500,502,503,504) or attempt:
                                 break
                             first_failure = f'HTTP {resp.status_code} ({resp.request.url.host})'
                         except (httpx.TransportError,httpx.TimeoutException) as exc:
                             observation['error'] = type(exc).__name__
-                            if attempt:
+                            resp = None
+                            observation.pop('http', None)
+                            if attempt or delayed:
                                 break
                             first_failure = ''
-                            resp = None
                         await asyncio.sleep(1)
                 error = ''
                 decoded = []
@@ -169,26 +203,19 @@ class CraigslistScraper(BaseScraper):
                             self.failures.remove(first_failure)
                         self.requests_recovered += 1
                         self.coverage_stats['search_recovered'] += 1
-                    self.coverage_stats['search_valid'] += 1
                 except (ValueError,TypeError,AttributeError) as exc:
                     error = str(exc)
-                    self.coverage_stats['search_failed'] += 1
-                    self.coverage_stats['failed_searches'].append(observation)
-                    self.content_failures.append(f'Craigslist {host} {path}: {error}; exact query retained')
-                    log.warning('Craigslist %s %r failed (%s); exact query retained',host,query,error)
-                region = self.coverage_stats['search_regions'].setdefault(country,{'attempted':0,'valid':0,'failed':0,'deferred':0})
-                region['attempted'] += 1
-                region['valid' if not error else 'failed'] += 1
+                observation['error'] = error
+                if delayed:
+                    observation['unsupported_retry'] = 'failed' if error else 'recovered'
                 delay = retry_after_seconds(resp.headers.get('Retry-After')) if resp is not None and resp.status_code==429 else 3600
                 for item in decoded:
                     item["discovery_path"] = path
                 return decoded, ((area,query,path),error,delay)
 
-            batch_size = 200
-            for i in range(0, len(work), batch_size):
-                chunk = work[i:i + batch_size]
+            async def run_batch(chunk, *, delayed=False):
                 outcomes = []
-                for response in await asyncio.gather(*[fetch(a, q, p) for a, q, p in chunk],
+                for response in await asyncio.gather(*[fetch(a, q, p, delayed=delayed) for a, q, p in chunk],
                                                     return_exceptions=True):
                     if isinstance(response, BaseException):
                         self.content_failures.append('Craigslist batch interrupted; unfinished queries retained')
@@ -215,11 +242,57 @@ class CraigslistScraper(BaseScraper):
                 with DiscoveryQueue(self.name) as queue:
                     queue.put(candidates)
                 finish_queries(outcomes)
+
+            for start in range(0, len(work), 200):
+                await run_batch(work[start:start + 200])
+            # Every original search is already attempted and checkpointed. Among due
+            # failures, queue attempts include prior unsuccessful bonus retries: those
+            # still awaiting their first extra chance rank ahead of repeated failures.
+            now = time.time()
+            def retry_order(key):
+                saved = pending.get(key, {})
+                due = bool(saved.get('attempts')) and saved.get('due', 0) <= now
+                return (not due, saved.get('attempts', 0), saved.get('last_attempt', 0), key)
+
+            already_retried = unsupported.keys() & self._unsupported_retried
+            remaining = max(0, UNSUPPORTED_RETRY_LIMIT - len(self._unsupported_retried))
+            selected = sorted(unsupported.keys() - already_retried, key=retry_order)[:remaining]
+            if selected:
+                ready = max(unsupported[key][1] for key in selected) + UNSUPPORTED_RETRY_DELAY
+                await asyncio.sleep(max(0, ready - time.monotonic()))
+                self._unsupported_retried.update(selected)
+                await run_batch([unsupported[key][0] for key in selected], delayed=True)
+
+            retry_stats = {'limit': UNSUPPORTED_RETRY_LIMIT, 'eligible': len(unsupported), 'attempted': len(selected),
+                           'already_retried': len(already_retried), 'reserved_this_cycle': len(self._unsupported_retried),
+                           'deferred_by_limit': len(unsupported) - len(already_retried) - len(selected),
+                           'recovered': 0, 'failed': 0}
+            self.coverage_stats['unsupported_400_retry'] = retry_stats
+            for key, obs in observations.items():
+                if not obs['attempts']:
+                    continue  # existing 429 cooldown is already counted as deferred
+                region = self.coverage_stats['search_regions'].setdefault(
+                    obs['country'], {'attempted':0, 'valid':0, 'failed':0, 'deferred':0})
+                region['attempted'] += 1
+                error = obs.get('error', 'unfinished Craigslist search')
+                outcome = 'failed' if error else 'valid'
+                self.coverage_stats['search_' + outcome] += 1
+                region[outcome] += 1
+                if obs.get('initial_unsupported_400'):
+                    state = obs.get('unsupported_retry', 'already_retried' if key in already_retried else 'deferred_by_limit')
+                    metric = 'unsupported_400_' + state
+                    region[metric] = region.get(metric, 0) + 1
+                    if state in ('recovered', 'failed'):
+                        retry_stats[state] += 1
+                if error:
+                    self.coverage_stats['failed_searches'].append(obs)
+                    self.content_failures.append(f'Craigslist {obs["host"]} {obs["path"]}: {error}; exact query retained')
+                    log.warning('Craigslist %s %r failed (%s); exact query retained', obs['host'], obs['query'], error)
             self.coverage_stats['search_pending'] = pending_count()
-            log.info('Craigslist coverage: planned=%s valid=%s failed=%s recovered=%s pending=%s regions=%s',
+            log.info('Craigslist coverage: planned=%s valid=%s failed=%s recovered=%s pending=%s regions=%s unsupported400=%s',
                      len(areas)*len(queries),self.coverage_stats['search_valid'],self.coverage_stats['search_failed'],
                      self.coverage_stats['search_recovered'],self.coverage_stats['search_pending'],
-                     self.coverage_stats['search_regions'])
+                     self.coverage_stats['search_regions'], retry_stats)
 
             # Proven title signals first, then estate inventory and unbranded
             # violins. The cap also applies to strong titles, not just the tail.

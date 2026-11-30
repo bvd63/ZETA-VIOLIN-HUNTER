@@ -1,12 +1,16 @@
 """Regression cases for model preferences and Mercari's first-page search plan."""
 
 import asyncio
+import json
+import time
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+
+import httpx
 
 import database
 from config import Config
@@ -83,6 +87,13 @@ class PreferenceTests(unittest.TestCase):
 
 
 class MercariHealthTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        isolated = patch.object(database, "DB_PATH", str(Path(folder.name) / "mercari.db"))
+        isolated.start()
+        self.addCleanup(isolated.stop)
+
     async def run_mercari(self, search, constructor_error=None):
         scraper = MercariJPScraper()
         client = SimpleNamespace(search=search)
@@ -207,6 +218,294 @@ class MercariHealthTests(unittest.IsolatedAsyncioTestCase):
             await scraper.search()
         self.assertIn("ModuleNotFoundError", scraper.health_error())
         self.assertEqual(scraper.coverage_stats["plan_status"], "unavailable")
+
+    async def test_upstream_reported_total_can_be_smaller_than_received_cards(self):
+        goods = [SimpleNamespace(id_=f"m{i}", name="Zeta JV5 electric violin", price=200000) for i in (101, 102)]
+        pages = [SimpleNamespace(items=goods, meta=SimpleNamespace(num_found=n)) for n in (0, 1, 2)]
+        query = AsyncMock(side_effect=pages + [SimpleNamespace(items=[])] * 5)
+        scraper, cards = await self.run_mercari(query)
+        self.assertEqual((scraper.fetched, len(cards), scraper.coverage_stats['valid']), (6, 2, 8))
+        self.assertEqual(scraper.coverage_stats['pages_below_returned_row_count'], 2)
+        self.assertEqual(scraper.coverage_stats['keyword_match_unverified_rows'], 4)
+        self.assertEqual([row.get('keyword_attribution') for row in scraper.coverage_stats['queries'][:3]],
+                         ['unverified', 'unverified', None])
+        self.assertEqual(query.await_count, 8)
+
+    def old_listing(self, suffix='item/m123456'):
+        return listing(id='old-' + suffix, platform='Mercari JP', url='https://jp.mercari.com/' + suffix,
+                       title='Zeta Jazz Fusion JV5 electric violin', source='search', _direct_item_candidate=True)
+
+    async def test_negative_card_stops_old_persisted_queue_outbox_and_last_mile(self):
+        import main
+        from mercari_availability import negative
+        from notifier import TelegramNotifier
+        from work_context import spending_scope
+        for status, reason, expected_counter in [('ITEM_STATUS_SOLD_OUT', 'sold', 'dead_link'),
+                                                ('ITEM_STATUS_TRADING', 'trading', 'availability_conflict')]:
+            with self.subTest(status=status):
+                old = self.old_listing()
+                namespace = 'search:Mercari JP:' + reason
+                with DiscoveryQueue(namespace) as queue:
+                    queue.put([old])
+                rows = [SimpleNamespace(id_='m123456', status=status)]
+                q = AsyncMock(return_value=SimpleNamespace(items=rows))
+                _, fresh = await self.run_mercari(q)
+                self.assertEqual((q.await_count, fresh, negative(old['url'])), (8, [], reason))
+                with DiscoveryQueue(namespace) as queue:
+                    staged = queue.claim(1)
+                db = database.Database()
+                try:
+                    with patch('offer_verifier.public_dns', new=AsyncMock(return_value=True)), spending_scope('queue'):
+                        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(403))) as http:
+                            dropped = {}
+                            self.assertEqual(await main._verify_search_hits(staged, db, http, dropped, namespace), [])
+                        self.assertEqual(dropped.get(expected_counter), 1, dropped)
+                    self.assertEqual(db.pending(), [])
+                    notifier = TelegramNotifier('test-token', 'chat')
+                    with patch.object(notifier, '_request', new=AsyncMock()) as api:
+                        self.assertFalse(await notifier._send_violin({**old, 'verification':'live'}, 'test'))
+                        api.assert_not_awaited()
+                finally:
+                    db.close()
+
+    async def test_negative_does_not_cross_hosts_ids_or_reopen_from_unbound_stock(self):
+        from mercari_availability import item_key, negative, record
+        from offer_verifier import verify_offer
+        from work_context import spending_scope
+        item = self.old_listing()
+        url = item['url']
+        key = item_key(url)
+        now = time.time()
+        record({key: 'sold'}, now - 3)
+        record({key: 'live'}, now - 4)
+        self.assertEqual(negative(url), 'sold')
+        for other in (url.replace('/item/', '/shops/product/'), url.replace('jp.', 'us.'), url + '/not-the-item',
+                      url.replace('m123456', 'm123457'), url.replace('jp.mercari.com', 'jp.mercari.com.example.test')):
+            self.assertFalse(negative(other), other)
+        def product(product_url, availability='InStock', other_offer=''):
+            value = {'@type':'Product','name':item['title'], 'offers':{'@type':'Offer','price':'200000',
+                     'availability':'https://schema.org/'+availability}}
+            if product_url:
+                value['url'] = product_url
+            if other_offer:
+                value['offers']['url'] = other_offer
+            return '<main><h1>' + item['title'] + '</h1>Price</main><script type="application/ld+json">' + json.dumps(value) + '</script>'
+        with patch('offer_verifier.public_dns', new=AsyncMock(return_value=True)), spending_scope('queue'):
+            for body in (product(''), product(url, 'PreOrder'), product(url, other_offer='https://example.com/item/1'),
+                         product(url.replace('m123456','m123457')), '<main><h1>'+item['title']+'</h1>Price 1000</main>'):
+                async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _, page=body: httpx.Response(200,text=page))) as http:
+                    state, _ = await verify_offer(dict(item), http)
+                    self.assertEqual(state, 'dead', body)
+                    self.assertEqual(negative(url), 'sold')
+            async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200,text=product(url)))) as http:
+                self.assertEqual((await verify_offer(dict(item), http))[0], 'live')
+        self.assertFalse(negative(url))
+        record({key: 'sold'}, now - 1)  # old delayed query cannot close the newer live observation
+        self.assertFalse(negative(url))
+
+    async def test_search_observation_time_is_per_request_and_closed_wins_later_query(self):
+        from mercari_availability import item_key, negative, record
+        from provider_state import read
+        item = self.old_listing()
+        key = item_key(item['url'])
+        index = 0
+        async def result(keyword):
+            nonlocal index
+            index += 1
+            if index == 1:
+                # A concurrent primary-detail response was observed after
+                # query one began, before the next request begins.
+                record({key: 'live'}, time.time())
+                return SimpleNamespace(items=[])
+            card = SimpleNamespace(id_='m123456',name=item['title'],
+                                   status='ITEM_STATUS_SOLD_OUT' if index == 2 else 'ITEM_STATUS_ON_SALE')
+            return SimpleNamespace(items=[card])
+        _, cards = await self.run_mercari(AsyncMock(side_effect=result))
+        self.assertFalse(cards)
+        self.assertEqual(read('availability:mercari_jp:' + key)['state'], 'sold')
+        self.assertEqual(negative(item['url']), 'sold')
+        genuine = SimpleNamespace(id_='m123456', name=item['title'], status='ITEM_STATUS_ON_SALE')
+        _, fresh = await self.run_mercari(AsyncMock(return_value=SimpleNamespace(items=[genuine])))
+        self.assertEqual([row['url'] for row in fresh], [item['url']])
+        self.assertFalse(negative(item['url']))
+
+    async def test_bound_primary_web_soldout_carries_across_restart_and_403(self):
+        from mercari_availability import negative
+        from offer_verifier import verify_offer
+        from work_context import spending_scope
+        row = self.old_listing()
+        def page(url, status):
+            return ('<h1>'+row['title']+'</h1><script type="application/ld+json">'+json.dumps({
+                    '@type':'Product','name':row['title'],'url':url,'offers':{'@type':'Offer','price':'20000',
+                    'availability':'https://schema.org/'+status}})+'</script>')
+        with spending_scope('queue'), patch('offer_verifier.public_dns', new=AsyncMock(return_value=True)):
+            for document in (page('', 'SoldOut'), page(row['url'], 'OutOfStock'), page(row['url']+'9', 'SoldOut')):
+                async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _, p=document:httpx.Response(200,text=p))) as http:
+                    await verify_offer(dict(row), http)
+                self.assertFalse(negative(row['url']), document)
+            async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _:httpx.Response(200,text=page(row['url'],'SoldOut') + '<p>売り切れました</p>'))) as client:
+                self.assertEqual((await verify_offer(dict(row),client))[0],'dead')
+            self.assertEqual(negative(row['url']),'sold')
+            async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _:httpx.Response(403))) as client:
+                self.assertEqual((await verify_offer(dict(row),client))[0],'dead')
+
+    async def check_mercari_products(self, item, products):
+        from offer_verifier import verify_offer
+        from work_context import spending_scope
+        body = '<h1>'+item['title']+'</h1><script type="application/ld+json">'+json.dumps(products)+'</script>'
+        with spending_scope('queue'), patch('offer_verifier.public_dns', new=AsyncMock(return_value=True)):
+            async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _:httpx.Response(200, text=body))) as client:
+                return await verify_offer(dict(item), client)
+
+    async def test_official_stock_iri_and_short_enum_only(self):
+        from mercari_availability import item_key, negative, record
+        row = self.old_listing()
+        key = item_key(row['url'])
+        async def check(value):
+            return (await self.check_mercari_products(row, {'@type':'Product','name':row['title'],'url':row['url'],
+                    'offers':{'@type':'Offer','availability':value,'price':'100000'}}))[0]
+
+        for pattern in ('https://fake.example/{}', 'https://schema.org.evil.test/{}', 'https://x@schema.org/{}',
+                        'https://schema.org:999/{}', 'https://schema.org/{}?next=1', 'https://schema.org/{}#junk',
+                        'ftp://schema.org/{}', 'https://schema.org/elsewhere/{}'):
+            with self.subTest(pattern=pattern):
+                record({key:'sold'}, time.time())
+                self.assertEqual(await check(pattern.format('InStock')), 'dead')
+                self.assertEqual(negative(row['url']), 'sold')
+                record({key:'live'}, time.time())
+                self.assertNotEqual(await check(pattern.format('SoldOut')), 'dead')
+                self.assertFalse(negative(row['url']))
+        for fmt in ('{}', 'http://schema.org/{}', 'https://www.schema.org/{}', 'HTTPS://SCHEMA.ORG/{}'):
+            self.assertEqual(await check(fmt.format('SoldOut')), 'dead')
+            self.assertEqual(negative(row['url']), 'sold')
+            self.assertEqual(await check(fmt.format('InStock')), 'live')
+            self.assertFalse(negative(row['url']))
+        record({key:'sold'}, time.time())
+        self.assertEqual(negative('https://JP.MERCARI.COM:443/item/m123456'), 'sold')
+        self.assertFalse(negative('https://JP.MERCARI.COM:8443/item/m123456'))
+
+    async def test_fragment_or_query_does_not_supply_an_item_id(self):
+        from mercari_availability import item_key, negative, record
+        row = self.old_listing()
+        for url in ('#recommendation','?a=b','','./'):
+            with self.subTest(url=url):
+                record({item_key(row['url']):'sold'}, time.time())
+                product = {'@type':'Product','name':row['title'],'offers':{'@type':'Offer',
+                           'url':url, 'availability':'InStock','price':'100000'}}
+                self.assertEqual((await self.check_mercari_products(row, product))[0], 'dead')
+                self.assertEqual(negative(row['url']), 'sold')
+
+    async def test_contradictory_c2c_and_shop_stock_bound_to_variant_identity(self):
+        from mercari_availability import item_key, negative, record
+        for path, skus, expected in [('item/m123456', ('A','B'), 'unknown'),
+                                     ('shops/product/shopXYZ', ('A','A'), 'unknown'),
+                                     ('shops/product/shopXYZ', ('','B'), 'unknown'),
+                                     ('shops/product/shopXYZ', ('A','B'), 'live')]:
+            row = self.old_listing(path)
+            products = [{'@type':'Product','url':row['url'],'name':row['title'],
+                        'offers':{'@type':'Offer','availability':availability,'price':'120000','sku':sku}}
+                        for sku, availability in zip(skus, ('InStock','SoldOut'))]
+            for sequence in (products, list(reversed(products))):
+                with self.subTest(path=path,skus=skus,first=sequence[0]['offers']['availability']):
+                    record({item_key(row['url']):'sold'}, time.time())
+                    state, reason = await self.check_mercari_products(row, sequence)
+                    self.assertEqual(state, expected, reason)
+                    self.assertEqual(negative(row['url']), 'sold' if expected == 'unknown' else '')
+                    if expected == 'unknown':
+                        self.assertIn('contradictorii', reason)
+
+    async def test_alarms_pause_resume_same_id_without_false_acknowledgement(self):
+        from alert_receipts import AlertReceipts
+        from mercari_availability import item_key, record
+        receipts = AlertReceipts()
+        self.addCleanup(receipts.close)
+        first, other = self.old_listing(), self.old_listing('item/m654321')
+        receipt, other_receipt = [receipts.prepare('chat', row, 'test') for row in (first, other)]
+        for rid in (receipt, other_receipt):
+            receipts.delivered(rid, 1, now=1000)
+        receipts.push_starting(receipt)
+        receipts.push_sent(receipt, 'a' * 30, now=1000)
+        now = time.time()
+        key = item_key(first['url'])
+        record({key: 'trading'}, now)
+        self.assertFalse(receipts.is_pending(receipt))
+        self.assertTrue(receipts.is_pending(other_receipt))
+        self.assertEqual([row['id'] for row in receipts.claim_due('chat', now=now+86400)], [other_receipt])
+        self.assertNotIn(receipt, [row['id'] for row in receipts.claim_push_due('chat', now=now+86400)])
+        self.assertTrue(receipts.push_active('chat')[0]['review_held'])
+        receipts.push_finished(receipt)  # the Pushover cancel-by-tag endpoint accepted the cancellation
+        self.assertIsNone(receipts.conn.execute('SELECT acknowledged_at FROM alert_receipts WHERE id=?',(receipt,)).fetchone()[0])
+        record({key: 'live'}, now-1)
+        self.assertFalse(receipts.is_pending(receipt))
+        record({key: 'live'}, now+1)
+        self.assertTrue(receipts.is_pending(receipt))
+        self.assertIn(receipt, [row['id'] for row in receipts.claim_due('chat', now=now+86401)])
+        self.assertIn(receipt, [row['id'] for row in receipts.claim_push_due('chat', now=now+86401)])
+
+    async def test_market_hold_arrives_while_telegram_and_pushover_posts_are_in_flight(self):
+        from alert_receipts import AlertReceipts
+        from mercari_availability import item_key, record
+        from source_review import set_hold, clear_hold
+        receipts = AlertReceipts()
+        self.addCleanup(receipts.close)
+        now = time.time()
+        for n, action in enumerate(('open','ack','closed','merchant')):
+            with self.subTest(action=action):
+                chat = 'race-' + action
+                row = self.old_listing(f'item/m{8000+n}')
+                event = receipts.prepare(chat, row, 'test')
+                receipts.push_starting(event)
+                # The two outgoing requests started before the marketplace
+                # changed state. Their acceptance callbacks arrive afterwards.
+                record({item_key(row['url']):'trading'}, now)
+                if action == 'ack':
+                    receipts.acknowledge(event, chat)
+                if action == 'closed':
+                    receipts.close_technically(event, chat, 'operator closed')
+                if action == 'merchant':
+                    set_hold('jp.mercari.com','owner quarantine')
+                receipts.delivered(event, 1, now=now)
+                receipts.push_sent(event, 'a'*30, now=now)
+                receipts.push_finished(event)
+                self.assertFalse(receipts.is_pending(event))
+                self.assertEqual(receipts.claim_due(chat, now=now+86400), [])
+                self.assertEqual(receipts.claim_push_due(chat, now=now+86400), [])
+                timers = receipts.conn.execute(
+                    'SELECT next_reminder,push_next_attempt,acknowledged_at FROM alert_receipts WHERE id=?',
+                    (event,)).fetchone()
+                if action == 'open':
+                    self.assertTrue(all(v is not None for v in timers[:2]))
+                else:
+                    self.assertEqual(timers[:2], (None,None))
+                self.assertEqual(timers[2] is not None, action == 'ack')
+                record({item_key(row['url']):'live'}, now + 1)
+                if action == 'open':
+                    self.assertTrue(receipts.is_pending(event))
+                    self.assertEqual([r['id'] for r in receipts.claim_due(chat, now=now+86400)], [event])
+                    self.assertEqual([r['id'] for r in receipts.claim_push_due(chat, now=now+5)], [event])
+                else:
+                    self.assertFalse(receipts.is_pending(event))
+                    self.assertEqual(receipts.claim_due(chat, now=now+86400), [])
+                    self.assertEqual(receipts.claim_push_due(chat, now=now+86400), [])
+                if action == 'merchant':
+                    clear_hold('jp.mercari.com')
+                    self.assertEqual(receipts.claim_due(chat, now=now+86400), [])
+                    self.assertEqual(receipts.claim_push_due(chat, now=now+86400), [])
+
+    async def test_failed_pushover_callback_during_trading_remains_retryable_after_live(self):
+        from alert_receipts import AlertReceipts
+        from mercari_availability import item_key, record
+        receipts = AlertReceipts()
+        self.addCleanup(receipts.close)
+        row = self.old_listing()
+        event = receipts.prepare('retry', row, 'test')
+        receipts.push_starting(event)
+        now = time.time()
+        record({item_key(row['url']):'trading'}, now)
+        receipts.push_failed(event)
+        self.assertFalse(receipts.claim_push_due('retry', now=now+86400))
+        record({item_key(row['url']):'live'}, now+1)
+        self.assertEqual([r['id'] for r in receipts.claim_push_due('retry', now=now+86400)], [event])
 
     async def test_cancel_retains_received_items_and_propagates_cancellation(self):
         item = SimpleNamespace(id_="m123456", name="Zeta JV5 electric violin", price=200000)

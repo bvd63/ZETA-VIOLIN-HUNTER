@@ -2,13 +2,20 @@
 
 import asyncio
 import logging
+import time
 from urllib.parse import quote
 
 from keywords import market_queries
+from mercari_availability import item_key, record, RANK
 from native_candidates import card_hints
 from scrapers.base import BaseScraper
 
 log = logging.getLogger(__name__)
+
+
+def item_url(item_id):
+    section = "item" if item_id.startswith("m") and item_id[1:].isdigit() else "shops/product"
+    return f"https://jp.mercari.com/{section}/{quote(item_id, safe='')}"
 
 
 class MercariJPScraper(BaseScraper):
@@ -43,7 +50,6 @@ class MercariJPScraper(BaseScraper):
             condition = "Used"
 
         # C2C items have numeric m-prefixed IDs. Shops products use opaque IDs.
-        section = "item" if item_id.startswith("m") and item_id[1:].isdigit() else "shops/product"
         thumbnails = getattr(item, "thumbnails", None) or []
         created = getattr(item, "created", None)
         return {
@@ -53,7 +59,7 @@ class MercariJPScraper(BaseScraper):
             "price": price,
             "condition": condition,
             "location": "Japan",
-            "url": f"https://jp.mercari.com/{section}/{quote(item_id, safe='')}",
+            "url": item_url(item_id),
             "description": "",
             "date_posted": created.strftime("%Y-%m-%d") if hasattr(created, "strftime") else "",
             "image_url": str(thumbnails[0]) if thumbnails else "",
@@ -69,6 +75,7 @@ class MercariJPScraper(BaseScraper):
             "region": "JP", "scope": "first_page_per_query", "planned": len(queries),
             "queries": [], "valid": 0, "empty": 0, "further_pages_reported": 0,
             "failed": 0, "partial": 0, "invalid_cards": 0, "plan_status": "unavailable",
+            "pages_below_returned_row_count": 0, "keyword_match_unverified_rows": 0,
         }
         try:
             from mercapi import Mercapi
@@ -79,13 +86,14 @@ class MercariJPScraper(BaseScraper):
             log.warning(reason)
             return []
 
-        results, closed_ids = {}, set()
+        results, closed_ids = {}, {}
         for keyword in queries:
             self.record_discovery_query(f"{keyword!r} country=JP page=1")
             self.requests_attempted += 1
             observation = {"keyword": keyword, "status": "attempted"}
             coverage["queries"].append(observation)
             try:
+                observed = time.time()
                 page = await client.search(keyword)
                 items = getattr(page, "items", None)
                 if not isinstance(items, list):
@@ -96,6 +104,11 @@ class MercariJPScraper(BaseScraper):
                     observation["reported_total"] = total
                     if total > 0 and not items:
                         raise ValueError("missing first page")
+                    if total < len(items):
+                        observation["total_below_returned_rows"] = True
+                        observation["keyword_attribution"] = "unverified"
+                        coverage["pages_below_returned_row_count"] += 1
+                        coverage["keyword_match_unverified_rows"] += len(items)
                 if getattr(meta, "next_page_token", None):
                     coverage["further_pages_reported"] += 1
                     observation["has_next_page"] = True
@@ -122,6 +135,7 @@ class MercariJPScraper(BaseScraper):
             self.requests_ok += 1
             self.fetched += len(items)
             invalid = 0
+            primary_states = {}
             for item in items:
                 try:
                     item_id = getattr(item, "id_", None) or getattr(item, "id", None) or getattr(item, "item_id", None)
@@ -130,12 +144,20 @@ class MercariJPScraper(BaseScraper):
                     if not isinstance(item_id, str) or not item_id.strip() or item_id in (".", ".."):
                         raise ValueError("missing or invalid item ID")
                     status = str(getattr(item, "status", "") or "").lower().removeprefix("item_status_")
-                    if status in {"sold", "soldout", "sold_out", "trading"}:
-                        closed_ids.add(item_id)
+                    key = item_key(item_url(item_id))
+                    state = {"sold": "sold", "soldout": "sold", "sold_out": "sold",
+                             "trading": "trading", "on_sale": "live"}.get(status)
+                    if state in ('sold', 'trading'):
+                        if RANK[state] >= RANK.get(closed_ids.get(item_id), -1):
+                            closed_ids[item_id] = state
+                            if key:
+                                primary_states[key] = state
                         results.pop(item_id, None)
                         continue
                     if item_id in closed_ids:
                         continue
+                    if key and state == 'live' and isinstance(getattr(item, 'name', None), str) and item.name.strip():
+                        primary_states[key] = state
                     candidate = self._candidate(item, item_id, keyword)
                 except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError):
                     invalid += 1
@@ -143,6 +165,7 @@ class MercariJPScraper(BaseScraper):
                 if candidate:
                     results.setdefault(item_id, candidate)
 
+            record(primary_states, observed)
             observation["rows"] = len(items)
             if invalid:
                 coverage["invalid_cards"] += invalid
