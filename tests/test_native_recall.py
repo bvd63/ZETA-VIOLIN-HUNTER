@@ -74,6 +74,80 @@ def product_page(title='Zeta Jazz Fusion JV-4 violin', body='Used Zeta 4 string 
 
 
 class NativeRecallTests(unittest.IsolatedAsyncioTestCase):
+    async def test_marktplaats_bad_row_keeps_later_violin_and_real_query_counts(self):
+        import httpx
+        scraper = MarktplaatsScraper()
+        offer = {'itemId': 'm2465082144', 'title': 'Zeta Jazz Viool 5 Snaren',
+                 'vipUrl': '/v/violen/m2465082144-zeta', 'location': 'broken',
+                 'pictures': {'bad': True}, 'priceInfo': 'unknown'}
+        def response(req):
+            if req.url.host == 'www.2dehands.be':
+                return httpx.Response(403)
+            if req.url.params['query'] == 'strados':
+                return httpx.Response(200, json={'listings': []})
+            return httpx.Response(200, json={'listings': [None, offer], 'originalQuery': 'zeta'})
+        client = scraper.make_client(transport=httpx.MockTransport(response))
+        with patch('scrapers.marktplaats.market_queries', return_value=['zeta', 'strados']), \
+                patch.object(scraper, 'make_client', return_value=client):
+            items = await scraper.search()
+        self.assertEqual([(x['title'], x['price'], x['location']) for x in items],
+                         [('Zeta Jazz Viool 5 Snaren', 'N/A', 'Netherlands')])
+        self.assertEqual((scraper.discovery_queries_attempted, scraper.requests_attempted,
+                          scraper.requests_ok, scraper.fetched), (4, 4, 2, 2))
+        sites = scraper.coverage_stats['sites']
+        self.assertEqual(sites['Marktplaats']['zeta']['invalid'], 1)
+        self.assertEqual(sites['Marktplaats']['zeta']['state'], 'partial')
+        self.assertEqual(sites['Marktplaats']['strados']['state'], 'valid')
+        self.assertEqual(sites['2dehands']['zeta']['state'], 'http_error')
+        self.assertIn('403', scraper.health_error())
+        self.assertIn('malformed', scraper.health_error())
+
+    async def test_marktplaats_partial_page_and_query_evidence(self):
+        scraper = MarktplaatsScraper()
+        first = {'itemId': 'm123456', 'description': 'Zeta Jazz Fusion JV5',
+                 'vipUrl': '/v/violen/m123456-zeta'}
+        full = {**first, 'title': 'Zeta Jazz Fusion'}
+        generic = {**first, 'itemId': 'm123457', 'description': 'electric violin',
+                   'vipUrl': '/v/violen/m123457-electric'}
+        client = Client({})
+        client.get = AsyncMock(side_effect=[
+            Response({'error': 'missing listings'}),
+            Response({'listings': [first, {**full, 'itemId': 'm123458', 'vipUrl': ''}],
+                      'hasErrors': True}),
+            Response({'listings': [full, generic], 'originalQuery': 'keyboards'}),
+        ])
+        with patch('scrapers.marktplaats.SITES', [('Marktplaats', 'https://www.marktplaats.nl', 'Netherlands')]), \
+                patch('scrapers.marktplaats.market_queries', return_value=['JV5', 'Jazz Fusion', 'Zeta']), \
+                patch.object(scraper, 'make_client', return_value=client):
+            items = await scraper.search()
+        self.assertEqual([v['title'] for v in items], ['Zeta Jazz Fusion'])
+        states = scraper.coverage_stats['sites']['Marktplaats']
+        self.assertEqual([v['state'] for v in states.values()], ['invalid_page', 'partial', 'partial'])
+        self.assertEqual(states['Jazz Fusion']['invalid'], 1)
+        self.assertIn('hasErrors', scraper.health_error())
+        self.assertIn('echo mismatch', scraper.health_error())
+        self.assertFalse(items[0]['_query_identity_unverified'])
+
+    async def test_marktplaats_rejects_redirected_landing_and_unreadable_json(self):
+        import httpx
+        scraper = MarktplaatsScraper()
+        def response(req):
+            if req.url.path == '/search':
+                return httpx.Response(200, json={'listings': []})
+            if req.url.params.get('query') == 'zeta':
+                return httpx.Response(302, headers={'Location': '/search'})
+            return httpx.Response(200, text='<html>Invalid JSON</html>')
+        client = scraper.make_client(transport=httpx.MockTransport(response))
+        with patch('scrapers.marktplaats.SITES', [('2dehands', 'https://www.2dehands.be', 'Belgium')]), \
+                patch('scrapers.marktplaats.market_queries', return_value=['zeta', 'strados']), \
+                patch.object(scraper, 'make_client', return_value=client):
+            self.assertEqual(await scraper.search(), [])
+        states = scraper.coverage_stats['sites']['2dehands']
+        self.assertEqual(states['zeta']['state'], 'redirect_mismatch')
+        self.assertEqual(states['strados']['state'], 'JSONDecodeError')
+        self.assertEqual(scraper.discovery_queries_attempted, 2)
+        self.assertIn('redirect', scraper.health_error())
+
     async def test_olx_keeps_instruments_after_malformed_rows_and_counts_requests(self):
         scraper = OlxScraper()
         offer = {'id': 42, 'title': 'Zeta Jazz Fusion JV5', 'description': 'Używane skrzypce',

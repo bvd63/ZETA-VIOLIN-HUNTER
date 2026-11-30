@@ -410,7 +410,7 @@ disabled; do not send more live test alerts.
 - `scrapers/shopgoodwill.py` — NEW Prompt 13. Goodwill's US auction site via `POST buyerapi.shopgoodwill.com/api/Search/ItemListing` (no auth, description search). 4 broad queries, Zeta-signal filter.
 - `scrapers/hibid.py` — NEW Prompt 14. HiBid (largest US/CA estate & liquidation auction platform) via unauthenticated GraphQL `lotSearch` at hibid.com/graphql (the HTML is a JS shell; introspection disabled, fields discovered by trial). Lot URL `hibid.com/lot/{id}`, live bid as price.
 - `scrapers/kijiji.py` — NEW Prompt 14. Kijiji.ca via the Apollo cache in `__NEXT_DATA__` (`StandardListing:*`). Verified live: found "Zeta Electric Violin With Case", 795 CAD, Oshawa.
-- `scrapers/marktplaats.py` — NEW Prompt 14. Marktplaats (NL) + 2dehands (BE) via the open `/lrp/api/search` JSON API. Verified live: found "Zeta Jazz Violin Viool 5", 2200 €, Gent.
+- `scrapers/marktplaats.py` — NEW Prompt 14. Marktplaats (NL) + 2dehands (BE) via the open `/lrp/api/search` JSON API. Verified live: found "Zeta Jazz Violin Viool 5", 2200 €, Gent. Each host records its executed terms and distinguishes a valid empty page from a refused or malformed response. A bad row cannot hide later offers in the same page. Description-only leads require primary verification.
 - `scrapers/willhaben.py` — NEW Prompt 14. Willhaben (AT) via `__NEXT_DATA__ → searchResult.advertSummaryList`. Verified live: found "Zeta Geige Jazz Fusion", 6.900 €, Wien.
 - `scrapers/schibsted.py` — NEW Prompt 14. FINN (NO), Tori (FI), DBA (DK), Blocket (SE): one parser reading the schema.org `ItemList` of `Product` in JSON-LD.
 - `scrapers/gumtree.py` — NEW Prompt 14. Gumtree UK server-rendered tiles (`article[data-q=search-result]`).

@@ -7,9 +7,13 @@ their own frontend, reachable from EU datacenter IPs without auth:
   GET https://www.2dehands.be/lrp/api/search?query=...&limit=30
 """
 
-from keywords import market_queries
-
 import logging
+from urllib.parse import urljoin, urlsplit
+
+import httpx
+
+from filters import is_valid_listing_url
+from keywords import market_queries
 from scrapers.base import BaseScraper, BROWSER_UA
 from native_candidates import card_hints
 
@@ -38,69 +42,117 @@ class MarktplaatsScraper(BaseScraper):
     name = "Marktplaats/2dehands"
 
     async def search(self) -> list:
-        results = []
-        seen_ids = set()
+        if not hasattr(self, 'failures'):
+            self.reset_health()
+        results = {}
+        sites = {}
+        self.coverage_stats = {'sites': sites}
 
         async with self.make_client(headers=HEADERS) as client:
             for site_name, base, country in SITES:
-                for kw, category in [(q, 728 if q.lower() in ("zeta", "strados") else None) for q in market_queries("nl", broad=True)]:
+                terms = sites[site_name] = {}
+                for keyword in market_queries("nl", broad=True):
+                    params = {"query": keyword, "limit": 30, "offset": 0}
+                    if keyword.lower() in ("zeta", "strados"):
+                        params["l1CategoryId"] = 728
+                    self.record_discovery_query(f'{site_name} {keyword!r}')
+                    entry = terms[keyword] = {'state': 'attempted'}
                     try:
-                        params = {"query": kw, "limit": 30, "offset": 0}
-                        if category:
-                            params["l1CategoryId"] = category
                         resp = await client.get(f"{base}/lrp/api/search", params=params)
+                        entry['http'] = resp.status_code
                         if resp.status_code != 200:
-                            log.warning(f"{site_name} '{kw}' HTTP {resp.status_code}")
+                            entry['state'] = 'http_error'
+                            if resp.status_code < 400:
+                                self.content_failures.append(f'{site_name}: search HTTP {resp.status_code}')
                             continue
-                        listings = resp.json().get("listings", []) or []
-                        self.fetched += len(listings)
+                        if getattr(resp, 'history', ()):
+                            final = resp.url
+                            host = urlsplit(base).hostname
+                            if (final.host.removeprefix('www.') != host.removeprefix('www.')
+                                    or final.path.rstrip('/') != '/lrp/api/search'
+                                    or final.params.get('query') != keyword
+                                    or any(k in final.params and final.params[k] != str(v)
+                                           for k, v in params.items())):
+                                entry['state'] = 'redirect_mismatch'
+                                self.content_failures.append(f'{site_name}: redirect changed search')
+                                continue
+                        page = resp.json()
+                    except (httpx.HTTPError, ValueError) as exc:
+                        entry['state'] = type(exc).__name__
+                        self.content_failures.append(f'{site_name}: {type(exc).__name__}')
+                        continue
 
-                        for ad in listings:
-                            item_id = str(ad.get("itemId") or "")
-                            title = (ad.get("title") or "").strip()
-                            description = (ad.get("description") or "").strip()
-                            if not item_id or not title:
-                                continue
-                            hints = card_hints(title,description,kw)
-                            if hints is None:
-                                continue
-                            unique_id = self._make_id(site_name.lower(), item_id)
-                            if unique_id in seen_ids:
-                                continue
-                            seen_ids.add(unique_id)
+                    rows = page.get('listings') if isinstance(page, dict) else None
+                    if not isinstance(rows, list):
+                        entry['state'] = 'invalid_page'
+                        self.content_failures.append(f'{site_name}: missing listings array')
+                        continue
 
-                            price = self._price(ad.get("priceInfo") or {})
-                            loc = ad.get("location") or {}
-                            location = ", ".join(p for p in [loc.get("cityName", ""), country] if p)
-                            vip = ad.get("vipUrl") or ""
-                            url = vip if vip.startswith("http") else f"{base}{vip}"
-                            image_url = self._image(ad)
+                    self.fetched += len(rows)
+                    echoed = page.get('originalQuery')
+                    mismatch = isinstance(echoed, str) and echoed.strip().casefold() != keyword.strip().casefold()
+                    if mismatch:
+                        self.content_failures.append(f'{site_name}: query echo mismatch')
+                    invalid = 0
+                    for ad in rows:
+                        try:
+                            item = self._card(ad, site_name, base, country, '' if mismatch else keyword)
+                        except ValueError:
+                            invalid += 1
+                            continue
+                        if item is None:
+                            continue
+                        previous = results.get(item['id'])
+                        if previous is None or (previous['_query_identity_unverified']
+                                                and not item['_query_identity_unverified']):
+                            results[item['id']] = item
+                    if invalid:
+                        self.content_failures.append(f'{site_name}: malformed listing rows')
+                    if page.get('hasErrors') is True:
+                        self.content_failures.append(f'{site_name}: search returned hasErrors')
+                    partial = bool(invalid or mismatch or page.get('hasErrors') is True)
+                    entry.update(state='partial' if partial else 'valid', rows=len(rows), invalid=invalid)
 
-                            if self._is_excluded(title):
-                                continue
-                            if price != "N/A" and not self._price_in_range(price):
-                                continue
-                            if not self._year_in_range(title + " " + description):
-                                continue
+        log.info("Marktplaats/2dehands: %s distinct candidates", len(results))
+        return list(results.values())
 
-                            results.append({
-                                "id": unique_id,
-                                "platform": site_name,
-                                "title": title,
-                                "price": price,
-                                "location": location,
-                                "url": url,
-                                "description": description,
-                                "date_posted": self._date(str(ad.get("date") or "")),
-                                "image_url": image_url,
-                                "relevance_score": self._relevance_score(title, description),
-                                **hints,
-                            })
-                    except Exception as e:
-                        log.warning(f"{site_name} '{kw}' error: {e}")
-
-        log.info(f"Marktplaats/2dehands: {len(results)} listings found")
-        return results
+    def _card(self, ad, site_name, base, country, keyword):
+        if not isinstance(ad, dict):
+            raise ValueError('invalid listing row')
+        item_id = ad.get('itemId')
+        if type(item_id) not in (str, int) or not item_id or not str(item_id).strip():
+            raise ValueError('missing item ID')
+        title = ad.get('title')
+        title = title.strip() if isinstance(title, str) else ''
+        description = ad.get('description')
+        description = description.strip() if isinstance(description, str) else ''
+        if not (title or description):
+            raise ValueError('missing listing text')
+        hints = card_hints(title, description, keyword)
+        if hints is None or self._is_excluded(title) or not self._year_in_range(title + ' ' + description):
+            return None
+        vip = ad.get('vipUrl')
+        url = urljoin(base, vip.strip()) if isinstance(vip, str) else ''
+        if not is_valid_listing_url(url):
+            raise ValueError('missing item link')
+        if not title:
+            hints['_query_identity_unverified'] = True
+        price_info = ad.get('priceInfo')
+        price = self._price(price_info) if isinstance(price_info, dict) else 'N/A'
+        if price != 'N/A' and not self._price_in_range(price):
+            return None
+        location = ad.get('location')
+        city = location.get('cityName') if isinstance(location, dict) else None
+        return {
+            'id': self._make_id(site_name.lower(), str(item_id)),
+            'platform': site_name, 'title': title, 'price': price,
+            'location': f'{city}, {country}' if isinstance(city, str) and city else country,
+            'url': url, 'description': description,
+            'date_posted': self._date(str(ad.get('date') or '')),
+            'image_url': self._image(ad),
+            'relevance_score': self._relevance_score(title, description),
+            **hints,
+        }
 
     @staticmethod
     def _date(raw: str) -> str:
@@ -141,13 +193,13 @@ class MarktplaatsScraper(BaseScraper):
     def _image(ad: dict) -> str:
         for key in ("imageUrls", "pictures"):
             imgs = ad.get(key) or []
-            if imgs:
+            if isinstance(imgs, list) and imgs:
                 first = imgs[0]
                 if isinstance(first, str):
                     return ("https:" + first) if first.startswith("//") else first
                 if isinstance(first, dict):
                     for k in ("extraExtraLargeUrl", "extraLargeUrl", "largeUrl", "mediumUrl", "url"):
-                        if first.get(k):
+                        if isinstance(first.get(k), str) and first[k]:
                             v = first[k]
                             return ("https:" + v) if v.startswith("//") else v
         return ""
