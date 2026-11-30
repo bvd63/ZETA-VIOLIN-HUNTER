@@ -74,6 +74,62 @@ def product_page(title='Zeta Jazz Fusion JV-4 violin', body='Used Zeta 4 string 
 
 
 class NativeRecallTests(unittest.IsolatedAsyncioTestCase):
+    async def test_olx_keeps_instruments_after_malformed_rows_and_counts_requests(self):
+        scraper = OlxScraper()
+        offer = {'id': 42, 'title': 'Zeta Jazz Fusion JV5', 'description': 'Używane skrzypce',
+                 'url': 'https://www.olx.pl/d/oferta/skrzypce-IDabc.html', 'params': [None],
+                 'location': {'city': 'unknown'}, 'photos': [{'link': 3}]}
+        pages = [Response({'data': [None, offer]}), Response({'data': []}), Response({'message': 'unavailable'})]
+        client = Client({})
+        client.get = AsyncMock(side_effect=pages)
+        with patch('scrapers.olx.market_queries', return_value=['zeta', 'strados', 'JV5']), \
+                patch('scrapers.olx.SITES', [('OLX PL', 'www.olx.pl', 'Poland', 'pl')]), \
+                patch.object(scraper, 'make_client', return_value=client):
+            items = await scraper.search()
+        self.assertEqual([(i['title'], i['price'], i['location']) for i in items],
+                         [('Zeta Jazz Fusion JV5', 'N/A', 'Poland')])
+        self.assertEqual(scraper.fetched, 2)
+        self.assertEqual(scraper.discovery_queries_attempted, 3)
+        terms = scraper.coverage_stats['countries']['OLX PL']
+        self.assertEqual([r['state'] for r in terms.values()], ['partial', 'valid', 'invalid_page'])
+        self.assertEqual(terms['zeta']['invalid'], 1)
+        self.assertTrue(scraper.health_error())
+
+    async def test_olx_description_only_lead_and_richer_duplicate(self):
+        scraper = OlxScraper()
+        base = {'id': 17, 'url': 'https://www.olx.pl/d/oferta/jv5-IDx.html'}
+        first = {**base, 'title': '', 'description': 'Zeta Jazz Fusion JV5 skrzypce'}
+        richer = {**first, 'title': 'Zeta Jazz Fusion JV5'}
+        another = {**first, 'id': 18, 'url': 'https://www.olx.pl/d/oferta/jv5-IDy.html'}
+        client = Client({})
+        client.get = AsyncMock(side_effect=[Response({'data': [first, another]}), Response({'data': [richer]})])
+        with patch('scrapers.olx.market_queries', return_value=['zeta', 'Jazz Fusion']), \
+                patch('scrapers.olx.SITES', [('OLX PL', 'www.olx.pl', 'Poland', 'pl')]), \
+                patch.object(scraper, 'make_client', return_value=client):
+            items = await scraper.search()
+        self.assertEqual(len(items), 2)
+        self.assertEqual(items[0]['title'], richer['title'])
+        self.assertFalse(items[0]['_query_identity_unverified'])
+        self.assertTrue(items[1]['_query_identity_unverified'])
+
+    async def test_olx_refusal_and_wrong_country_do_not_count_as_empty_searches(self):
+        import httpx
+        request = httpx.Request('GET', 'https://www.olx.pl/api/v1/offers/?query=zeta')
+        redirected = httpx.Response(200, json={'data': []}, request=request)
+        redirected.history = [httpx.Response(302)]
+        client = Client({})
+        client.get = AsyncMock(side_effect=[httpx.Response(403), redirected])
+        scraper = OlxScraper()
+        with patch('scrapers.olx.market_queries', return_value=['zeta']), \
+                patch('scrapers.olx.SITES', [('OLX PL', 'www.olx.pl', 'Poland', 'pl'),
+                                             ('OLX PT', 'www.olx.pt', 'Portugal', 'pt')]), \
+                patch.object(scraper, 'make_client', return_value=client):
+            self.assertEqual(await scraper.search(), [])
+        pl, pt = scraper.coverage_stats['countries'].values()
+        self.assertEqual(pl['zeta'], {'state': 'http_error', 'http': 403})
+        self.assertEqual(pt['zeta']['state'], 'redirect_mismatch')
+        self.assertEqual(scraper.discovery_queries_attempted, 2)
+
     async def test_new_strong_web_preference_and_oldest_fairness(self):
         scraper = MarktplaatsScraper()
         namespace = 'search:' + scraper.name

@@ -5,6 +5,10 @@
 
 ## November 30 — second-hand discovery
 
+OLX searches Poland, Portugal, Bulgaria and Ukraine. From November 24 through the morning of November 30, all 13 scheduled cycles received 403 on all 32 native requests. Ordinary public results pages also returned 403 from production in a separate check. Record the country, term, HTTP response and parsed row count for each native query. A malformed row must leave its siblings available for primary verification. A 403 leaves the country's inventory unknown.
+
+The owner declined Gmail/IMAP setup on November 30. The temporary Railway host change was discarded before deployment. Incoming native mail is optional and inactive. Telegram and Pushover continue to handle outgoing alerts.
+
 Craigslist cycle 228 received 1,620 valid results pages for 1,872 planned searches. Of 277 specific unsupported-URL responses, 32 received the existing delayed retry and 25 recovered. All 252 remaining exact searches were retained. Public HTML checks from the local connection returned 403 in two regions. Keep the four searches per region and the retry cap. Deduplicate cards after they qualify for a description read. If a batch is interrupted, commit the cards already received before acknowledging their searches. Count malformed result rows separately, keep valid siblings and retain the incomplete query.
 
 Cycle 227 delivered two additional Kleinanzeigen items as availability unknown. One Telegram heading already started with “Gelöscht •”. Subsequent ordinary reads returned the same-ID deleted flag for both ads. Both receipts were already acknowledged before the first reminder. On a primary item page, recognize the deletion prefix in the item's own heading. When a successful public item response omits stock, revalidate the same URL once before delivering it as unknown. A failed recheck does not invalidate an instrument's identity.
