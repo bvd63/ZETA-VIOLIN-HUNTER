@@ -63,7 +63,8 @@ def market_hold(url, conn=None):
     from mercari_availability import negative
     from scrapers.govdeals import auction_hold
     from facebook_discovery import availability_hold
-    return negative(url, conn) or auction_hold(url, conn) or availability_hold(url, conn)
+    from marketplace_status import hold as marketplace_hold
+    return negative(url, conn) or auction_hold(url, conn) or availability_hold(url, conn) or marketplace_hold(url, conn)
 
 
 def bind(conn, *, include_ended=False) -> dict:

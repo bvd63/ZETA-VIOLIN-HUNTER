@@ -1,0 +1,157 @@
+"""First-party stock for Kleinanzeigen ads and Vintage & Rare listings."""
+import json
+import re
+from urllib.parse import urljoin, urlsplit
+
+from native_mail import item_key as mail_item_key
+from provider_state import observed_stock, record_stock
+
+PREFIX = 'availability:marketplace_item:'
+RANK = {'live': 0, 'held': 1, 'closed': 2}
+VINTAGE_PATH = re.compile(r'/l/[\w-]+/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})/?', re.I)
+
+
+def target(url):
+    if not isinstance(url, str):
+        return None
+    lower = url.lower()
+    if 'kleinanzeigen.de' in lower:
+        key = mail_item_key(url)
+        return key if key and key[0] == 'Kleinanzeigen' else None
+    if 'vintageandrare.com' not in lower:
+        return None
+    try:
+        parts = urlsplit(url)
+        if (parts.scheme != 'https' or parts.hostname not in ('vintageandrare.com', 'www.vintageandrare.com')
+                or parts.port not in (None, 443) or parts.username is not None or parts.password is not None):
+            return None
+        match = VINTAGE_PATH.fullmatch(parts.path)
+        return ('Vintage & Rare', match[1].lower()) if match else None
+    except ValueError:
+        return None
+
+
+def hold(url, conn=None):
+    key = target(url)
+    if key:
+        state = observed_stock(PREFIX + ':'.join(key), conn)
+        if state in ('held', 'closed'):
+            return state
+    return ''
+
+
+def remember(key, state, observed):
+    record_stock(PREFIX, {':'.join(key): state}, observed, RANK)
+
+
+def _kleinanzeigen(soup, identifier, listing):
+    product = soup.select_one('#viewad-product')
+    if product:
+        heading = product.select_one('#viewad-title')
+        body = product.select_one('#viewad-description-text, [itemprop="description"]')
+        if heading:
+            listing['title'] = heading.get_text(' ', strip=True)
+            listing['_primary_content_checked'] = True
+        if body:
+            listing['description'] = body.get_text(' ', strip=True)
+    for script in soup.find_all('script', src=False):
+        text = script.string or ''
+        _, marker, rest = text.partition('Belen.Search.ViewAdView.init({')
+        if not marker:
+            continue
+        end = re.search(r'(?m)^\s*}\s*\)\s*;', rest)
+        if not end:
+            continue
+        config = rest[:end.start()]
+        ids = re.findall(r"""(?m)^([ \t]*)adId\s*:\s*['"]([0-9]+)['"]\s*,?\s*$""", config)
+        if len(ids) != 1 or ids[0][1] != identifier:
+            return 'mismatch', 'Kleinanzeigen: configurația paginii indică alt ID sau un ID ambiguu'
+        indent = re.escape(ids[0][0])
+        fields = re.findall('(?m)^'+indent+r'(showDeletedVeil|showPausedVeil|adExpired|contactPosterEnabled)\s*:\s*(true|false)\s*,?[ \t]*$', config)
+        flags = dict(fields)
+        if len(fields) != len(flags):
+            continue
+        if flags.get('showDeletedVeil') == 'true' or flags.get('adExpired') == 'true':
+            return 'closed', 'Kleinanzeigen: anunț șters sau expirat pentru același ID'
+        if flags.get('showPausedVeil') == 'true':
+            return 'held', 'Kleinanzeigen: anunț pus pe pauză'
+        if (product and flags.get('contactPosterEnabled') == 'true' and
+                all(flags.get(k) == 'false' for k in ('showDeletedVeil', 'showPausedVeil', 'adExpired'))):
+            return 'live', 'Kleinanzeigen: anunț publicat și contact activ pentru același ID'
+    return None
+
+
+def _entity(entities, kind, identifier):
+    records = entities.get(kind) if isinstance(entities, dict) else None
+    row = records.get(identifier) if isinstance(records, dict) else None
+    if (isinstance(row, dict) and row.get('type') == kind and isinstance(row.get('id'), dict)
+            and row['id'].get('uuid') == identifier):
+        return row
+    return {}
+
+
+def _vintage(soup, identifier, listing, canonical):
+    sold_panel = False
+    if canonical:
+        for panel in soup.select('[class*="ListingPage_productOrderPanel"]'):
+            if any(parent.name in ('aside', 'footer', 'nav') or re.search(
+                    r'recommend|related|similar', ' '.join(parent.get('class', [])), re.I) for parent in panel.parents):
+                continue
+            if panel.select_one('h1[class*="ListingPage_orderPanelTitle"]') and any(
+                    node.get_text(' ', strip=True).casefold() == 'sold'
+                    for node in panel.select('[class*="StatusBadgeSold"]')):
+                sold_panel = True
+                break
+    if sold_panel:
+        return 'closed', 'Vintage & Rare: SOLD în panoul de cumpărare al anunțului'
+    for script in soup.find_all('script', src=False):
+        text = (script.string or '').strip()
+        prefix = 'window.__PRELOADED_STATE__'
+        if not text.startswith(prefix):
+            continue
+        assignment, sep, payload = text.partition('=')
+        if not sep or assignment.strip() != prefix:
+            continue
+        try:
+            data = json.loads(payload.strip().removesuffix(';'))
+            if isinstance(data, str):
+                data = json.loads(data)
+            entities = data['marketplaceData']['entities']
+        except (ValueError, TypeError, KeyError, RecursionError):
+            continue
+        row = _entity(entities, 'listing', identifier)
+        attr = row.get('attributes')
+        if not isinstance(attr, dict):
+            continue
+        for field in ('title', 'description'):
+            if isinstance(attr.get(field), str) and attr[field].strip():
+                listing[field] = attr[field]
+                listing['_primary_content_checked'] = True
+        if attr.get('deleted') is True or attr.get('state') == 'closed':
+            return 'closed', 'Vintage & Rare: anunț închis în inventarul platformei'
+        stock = _entity(entities, 'stock', identifier).get('attributes')
+        relation = row.get('relationships')
+        current = relation.get('currentStock') if isinstance(relation, dict) else None
+        linked = current.get('data') if isinstance(current, dict) else None
+        if (isinstance(linked, dict) and linked.get('type') == 'stock' and isinstance(linked.get('id'), dict)
+                and linked['id'].get('uuid') == identifier and isinstance(stock, dict)
+                and type(stock.get('quantity')) is int):
+            if stock['quantity'] == 0:
+                return 'held', 'Vintage & Rare: stoc zero pentru anunț'
+            if stock['quantity'] > 0 and attr.get('state') == 'published' and attr.get('deleted') is False:
+                return 'live', 'Vintage & Rare: anunț publicat cu stoc disponibil'
+    return None
+
+
+def inspect(soup, url, key, listing):
+    try:
+        canonicals = [urljoin(url, tag[attr]) for selector, attr in
+                      (('head link[rel~="canonical"][href]', 'href'), ('head meta[property="og:url"][content]', 'content'))
+                      for tag in soup.select(selector)]
+    except ValueError:
+        return 'mismatch', 'Adresă canonică nevalidă'
+    if any(target(link) != key for link in canonicals):
+        return 'mismatch', 'ID canonic diferit de cel al anunțului'
+    if key[0] == 'Kleinanzeigen':
+        return _kleinanzeigen(soup, key[1], listing)
+    return _vintage(soup, key[1], listing, bool(canonicals))

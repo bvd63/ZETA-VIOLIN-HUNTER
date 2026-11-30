@@ -7,6 +7,7 @@ day from the calendar month. These are bot reservations, never account balances.
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
+import math
 import time
 from database import connect
 
@@ -34,6 +35,30 @@ def write(key: str, value) -> None:
     with store() as conn:
         conn.execute("INSERT OR REPLACE INTO provider_state VALUES (?,?)", (key, json.dumps(value)))
         conn.commit()
+
+
+def record_stock(prefix, states, observed, rank):
+    """Keep the newest item observation, and the stronger negative at equal time."""
+    if type(observed) not in (float, int) or not math.isfinite(observed) or observed <= 0:
+        return
+    rows = [(prefix + key, json.dumps({'state': state, 'at': observed, 'rank': rank[state]}))
+            for key, state in states.items() if state in rank and key]
+    if rows:
+        with store() as conn:
+            conn.executemany('''INSERT INTO provider_state VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value
+                WHERE json_extract(excluded.value,'$.at')>json_extract(provider_state.value,'$.at')
+                   OR (json_extract(excluded.value,'$.at')=json_extract(provider_state.value,'$.at')
+                      AND json_extract(excluded.value,'$.rank')>json_extract(provider_state.value,'$.rank'))''', rows)
+            conn.commit()
+
+
+def observed_stock(key, conn=None):
+    if conn is None:
+        return read(key, {}).get('state', '')
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='provider_state'").fetchone():
+        return ''
+    row = conn.execute('SELECT value FROM provider_state WHERE key=?', (key,)).fetchone()
+    return json.loads(row[0]).get('state', '') if row else ''
 
 
 def reserve(provider: str, units: int, rolling_limit: int, daily_limit: int, now: float = None) -> bool:

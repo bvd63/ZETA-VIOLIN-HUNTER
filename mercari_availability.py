@@ -1,10 +1,8 @@
 """Share first-party Mercari availability across search, queues and alert retries."""
-import json
-import math
 import re
 from urllib.parse import urlsplit, urljoin
 
-from provider_state import read, store
+from provider_state import observed_stock, record_stock
 
 PREFIX = 'availability:mercari_jp:'
 # A closed observation wins at equal time, including conflicts in one response.
@@ -101,29 +99,12 @@ def conflicting_stock(url, products, canonical):
 
 def record(states, observed):
     """Commit a whole native page at once. Keep a watermark after reopening."""
-    if type(observed) not in (float, int) or not math.isfinite(observed) or observed <= 0 or not states:
-        return
-    rows = [(PREFIX + key, json.dumps({'state': state, 'at': observed, 'rank': RANK[state]}))
-            for key, state in states.items() if state in RANK and key]
-    if not rows:
-        return
-    with store() as conn:
-        conn.executemany('''INSERT INTO provider_state VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value
-            WHERE json_extract(excluded.value,'$.at')>json_extract(provider_state.value,'$.at')
-               OR (json_extract(excluded.value,'$.at')=json_extract(provider_state.value,'$.at')
-                  AND json_extract(excluded.value,'$.rank')>json_extract(provider_state.value,'$.rank'))''', rows)
-        conn.commit()
+    record_stock(PREFIX, states, observed, RANK)
 
 
 def negative(url, conn=None):
     key = item_key(url)
     if not key:
         return ''
-    if conn is None:
-        row = read(PREFIX + key, {})
-    else:
-        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='provider_state'").fetchone():
-            return ''
-        value = conn.execute('SELECT value FROM provider_state WHERE key=?', (PREFIX + key,)).fetchone()
-        row = json.loads(value[0]) if value else {}
-    return row['state'] if row.get('state') in ('sold', 'trading') else ''
+    state = observed_stock(PREFIX + key, conn)
+    return state if state in ('sold', 'trading') else ''
