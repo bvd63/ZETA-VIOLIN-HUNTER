@@ -139,16 +139,33 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(used('willhaben_reader:core'),1)
 
     async def test_at_most_two_concurrent_calls(self):
-        active=peak=0
+        active = peak = 0
+        pair_started = asyncio.Event()
+        release = asyncio.Event()
+
         async def handler(request):
-            nonlocal active,peak
-            active+=1;peak=max(peak,active)
-            await asyncio.sleep(.01)
-            active-=1
-            return httpx.Response(200,json=dto())
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
-            results=await asyncio.gather(*(fetch(URL,c) for _ in range(5)))
-        self.assertEqual(len(results),5);self.assertEqual(peak,2)
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            if active == 2:
+                pair_started.set()
+            await release.wait()
+            active -= 1
+            return httpx.Response(200, json=dto())
+
+        # SQLite scheduling is exercised by the quota test. Here every call
+        # gets its reservation immediately so we measure the reader semaphore.
+        with patch('willhaben_reader.asyncio.to_thread', new=AsyncMock(return_value=True)):
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                tasks = [asyncio.create_task(fetch(URL, client)) for _ in range(5)]
+                try:
+                    await asyncio.wait_for(pair_started.wait(), timeout=5)
+                    self.assertEqual(active, 2)
+                finally:
+                    release.set()
+                    results = await asyncio.gather(*tasks)
+        self.assertEqual(len(results), 5)
+        self.assertEqual(peak, 2)
 
     async def test_redirect_same_id_rechecked_per_hop_and_primary_status(self):
         from offer_verifier import verify_offer
