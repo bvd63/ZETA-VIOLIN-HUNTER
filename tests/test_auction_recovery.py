@@ -12,7 +12,9 @@ import httpx
 import database
 from scrapers.govdeals import (AllSurplusScraper, GovDealsScraper, GovDealsClient,
     IncompleteAuctionDetails, auction_end, asset_closed_reason, parse_asset,
-    display_unavailable, display_hold, _remember_display)
+    display_unavailable, display_hold, _remember_display, auction_card_priority, stage_auction_details)
+from discovery_queue import DiscoveryQueue
+from filters import classify
 
 NOW = datetime(2026, 10, 27, tzinfo=timezone.utc)
 ASSET = {'assetId': 42, 'accountId': 32464, 'assetShortDesc': 'Zeta electric violin',
@@ -66,6 +68,70 @@ class AsyncRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         self.dbpatch.stop()
         self.temp.cleanup()
+
+    def test_primary_metadata_stays_with_current_identified_lot(self):
+        primary = {**ASSET, 'assetShortDesc': 'School lot', 'auctionId': 2,
+                   'makebrand': 'ZETA', 'model': 'JV5', 'assetCategory': 'Violins'}
+        previous = {**ROW, 'auctionId': 1, 'model': 'Strados', 'makebrand': 'Other'}
+        listing = parse_asset(primary, previous, now=NOW)
+        self.assertEqual((listing['brand'], listing['model'], listing['categories']),
+                         ('ZETA', 'JV5', 'Violins'))
+        self.assertEqual(classify(listing), '')
+        self.assertFalse(parse_asset({**primary, 'assetShortDesc': ''}, previous, now=NOW))
+        unspecified = parse_asset({**ASSET, 'assetShortDesc': 'School lot'}, previous, now=NOW)
+        self.assertFalse({'brand','model'} & unspecified.keys())
+        missing_pair = parse_asset({**primary, 'accountId': None}, previous, now=NOW)
+        self.assertFalse({'brand','model'} & missing_pair.keys())
+        self.assertFalse(parse_asset({**primary, 'assetStatusCd': 'SOLD'}, previous, now=NOW))
+
+    async def test_primary_brand_and_model_reach_normal_scraper_result(self):
+        future = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
+        for cls in (GovDealsScraper, AllSurplusScraper):
+            for fields in ({'makebrand': 'Zeta', 'model': 'JV45'},
+                           {'makebrand': 'Zeta', 'assetCategory': 'Violins'},
+                           {'assetLongDesc': '<p>Contient un violon Jazz Fusion.</p>'}):
+                detail = {**ASSET, 'assetShortDesc': 'Lot scolaire', 'assetAuctionEndDate': future, **fields}
+                with self.subTest(site=cls.name, fields=fields), \
+                     patch('scrapers.govdeals.market_queries', return_value=['zeta']), \
+                     patch.object(GovDealsClient, 'initialize', AsyncMock()), \
+                     patch.object(GovDealsClient, 'search', AsyncMock(return_value=[ROW])), \
+                     patch.object(GovDealsClient, 'asset', AsyncMock(return_value=detail)), \
+                     patch('scrapers.govdeals.stage_auction_details', side_effect=lambda n,c,l: (c, 0)), \
+                     patch('scrapers.govdeals.complete'):
+                    [result] = await cls().search()
+                    self.assertEqual(classify(result), '')
+
+    def test_rank_legacy_instrument_lots_without_restarting_or_dropping_work(self):
+        def card(number, title, **fields):
+            return {'url': f'https://www.govdeals.com/en/asset/{number}/9260',
+                    'assetShortDescription': title, **fields}
+        industrial = card(1, '3M ZETA PLUS FILTER SHEETS', makebrand='3M', model='ZETA PLUS')
+        violin = card(2, 'USED Violin & Flute')
+        jazz = card(3, 'Music room lot', makebrand='Zeta', model='JV5')
+        strados = card(4, 'School equipment', assetLongDescription='<b>Zeta Strados violin</b>')
+        leased = card(5, 'Violon électrique')
+        self.assertEqual([auction_card_priority(c) for c in (industrial, violin, jazz, strados)], [2,1,0,1])
+        with DiscoveryQueue('GovDeals') as q:
+            q.put([dict(c, _discovery_priority=0 if c is industrial else 1)
+                   for c in (industrial, violin, jazz, strados, leased)])
+            q.conn.executemany('UPDATE discovery_queue SET created=?,next_attempt=1,attempts=7 WHERE key=?',
+                               [(i, database.canonical_url(c['url'])) for i, c in enumerate(
+                                   (industrial, violin, jazz, strados, leased))])
+            q.conn.execute('UPDATE discovery_queue SET next_attempt=253402300799 WHERE key=?',
+                           (database.canonical_url(leased['url']),))
+            q.conn.commit()
+        with DiscoveryQueue('AllSurplus') as q:
+            q.put([industrial])
+        selected, deferred = stage_auction_details('GovDeals', [], 3)
+        self.assertEqual([s['assetShortDescription'] for s in selected],
+                         [industrial['assetShortDescription'], jazz['assetShortDescription'], violin['assetShortDescription']])
+        self.assertEqual(deferred, 1)
+        self.assertEqual(stage_auction_details('GovDeals', [], 0), ([], 1))
+        with DiscoveryQueue('GovDeals') as q:
+            self.assertEqual(q.conn.execute("SELECT count(*) FROM discovery_queue WHERE namespace='GovDeals'").fetchone()[0], 5)
+            self.assertEqual(q.conn.execute("SELECT next_attempt,attempts,priority FROM discovery_queue WHERE namespace=? AND key=?",
+                             ('GovDeals', database.canonical_url(leased['url']))).fetchone(), (253402300799,7,1))
+            self.assertEqual(q.conn.execute("SELECT priority FROM discovery_queue WHERE namespace='AllSurplus'").fetchone()[0], 1)
 
     async def test_inline_public_config_restores_both_search_businesses(self):
         for business, site in (('GD', 1), ('AD', 2)):
@@ -153,7 +219,7 @@ class AsyncRecoveryTests(unittest.IsolatedAsyncioTestCase):
                          patch.object(GovDealsClient, 'initialize', AsyncMock()), \
                          patch.object(GovDealsClient, 'search', AsyncMock(return_value=rows)) as search, \
                          patch.object(GovDealsClient, 'asset', AsyncMock(return_value=detail)) as asset, \
-                         patch('scrapers.govdeals.stage', side_effect=fake_stage), \
+                         patch('scrapers.govdeals.stage_auction_details', side_effect=fake_stage), \
                          patch('scrapers.govdeals.complete') as complete:
                         self.assertEqual(await scraper.search(), [])
                     self.assertEqual(search.await_count, 6)
@@ -173,7 +239,7 @@ class AsyncRecoveryTests(unittest.IsolatedAsyncioTestCase):
              patch.object(GovDealsClient, 'initialize', AsyncMock()), \
              patch.object(GovDealsClient, 'search', AsyncMock(return_value=[row])), \
              patch.object(GovDealsClient, 'asset', AsyncMock(return_value={**ASSET, 'assetId': 99, 'assetStatusCd': 'SOLD'})), \
-             patch('scrapers.govdeals.stage', side_effect=lambda n, c, l: (c, 0)), \
+             patch('scrapers.govdeals.stage_auction_details', side_effect=lambda n, c, l: (c, 0)), \
              patch('scrapers.govdeals.complete') as complete:
             self.assertEqual(await scraper.search(), [])
         self.assertEqual(complete.call_args.args[2], 3600)
@@ -194,7 +260,7 @@ class QueryTelemetryTests(unittest.IsolatedAsyncioTestCase):
                 with patch('scrapers.govdeals.market_queries',return_value=['zeta','Jazz Fusion']) as terms, \
                      patch.object(GovDealsClient,'initialize',AsyncMock()), \
                      patch.object(GovDealsClient,'search',AsyncMock(side_effect=rows)) as search, \
-                     patch('scrapers.govdeals.stage',return_value=([],0)):
+                     patch('scrapers.govdeals.stage_auction_details',return_value=([],0)):
                     self.assertEqual(await scraper.search(),[])
                 terms.assert_called_once_with(broad=True,limit=6,extra=('electric violin',))
                 self.assertEqual([c.args for c in search.await_args_list],
@@ -372,7 +438,7 @@ class DisplayVisibilityTests(unittest.IsolatedAsyncioTestCase):
                  patch.object(GovDealsClient, 'initialize', AsyncMock()), \
                  patch.object(GovDealsClient, 'search', AsyncMock(return_value=[ROW])), \
                  patch.object(GovDealsClient, 'asset', AsyncMock(return_value=self.asset)), \
-                 patch('scrapers.govdeals.stage', side_effect=lambda n,c,l:(c,0)), \
+                 patch('scrapers.govdeals.stage_auction_details', side_effect=lambda n,c,l:(c,0)), \
                  patch('scrapers.govdeals.complete') as complete:
                 self.assertEqual(await scraper.search(), [])
             self.assertEqual(complete.call_args.args[0], cls.name)

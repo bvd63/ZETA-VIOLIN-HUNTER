@@ -5,6 +5,8 @@
 
 ## November 30 — second-hand discovery
 
+GovDeals and AllSurplus use the official search card's title, description, maker, model and category to order their existing 30 detail checks. The old queue put an industrial 3M ZETA PLUS filter ahead of five violin titles per storefront. Old cards are re-ranked in place, preserving leases and the oldest-item share. Only an identified primary detail supplies maker/model/category to the final classifier. HTTP 204 leaves availability unresolved and the lot queued. The archived Zeta lot 370/12180 still reports SOA.
+
 OLX searches Poland, Portugal, Bulgaria and Ukraine. From November 24 through the morning of November 30, all 13 scheduled cycles received 403 on all 32 native requests. Ordinary public results pages also returned 403 from production in a separate check. Record the country, term, HTTP response and parsed row count for each native query. A malformed row must leave its siblings available for primary verification. A 403 leaves the country's inventory unknown.
 
 The owner declined Gmail/IMAP setup on November 30. The temporary Railway host change was discarded before deployment. Incoming native mail is optional and inactive. Telegram and Pushover continue to handle outgoing alerts.

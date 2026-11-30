@@ -12,10 +12,11 @@ from urllib.parse import urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
-from filters import has_zeta_signal
+from filters import has_zeta_signal, is_zeta_violin
 from keywords import market_queries
+from native_candidates import detail_priority
 from scrapers.base import BaseScraper, BROWSER_HEADERS
-from discovery_queue import stage, complete
+from discovery_queue import DiscoveryQueue, complete
 
 log = logging.getLogger(__name__)
 HOME = "https://www.govdeals.com/"
@@ -133,6 +134,47 @@ def auction_end(value: str, *, naive_utc: bool = False) -> str:
 
 def _id_equal(left, right):
     return str(left).strip() == str(right).strip()
+
+
+def _text_field(data, key):
+    value = data.get(key)
+    return html.unescape(value).strip() if isinstance(value, str) else ""
+
+
+def auction_card_priority(row):
+    """Native search fields rank detail work. Only the detail can supply stock."""
+    body = _text_field(row, "assetLongDescription")
+    if "<" in body:
+        body = BeautifulSoup(body, "lxml").get_text(" ", strip=True)
+    return detail_priority({
+        "title": _text_field(row, "assetShortDescription") or _text_field(row, "title"),
+        "description": body, "brand": _text_field(row, "makebrand"),
+        "model": _text_field(row, "model"), "categories": _text_field(row, "categoryDescription"),
+    })
+
+
+def stage_auction_details(namespace, items, limit):
+    with DiscoveryQueue(namespace) as queue:
+        queue.put(items)
+        # Older cards may never recur in search. Upgrade just their ranking,
+        # including leased cards, without changing when any claim becomes due.
+        with queue.conn:
+            queue.conn.execute("BEGIN IMMEDIATE")
+            legacy = queue.conn.execute("""
+                SELECT key,payload FROM discovery_queue WHERE namespace=?
+                AND json_type(payload,'$._auction_rank_version') IS NULL
+            """, (namespace,))
+            updates = []
+            for key, payload in legacy:
+                row = json.loads(payload)
+                rank = auction_card_priority(row)
+                row.update(_auction_rank_version=1, _discovery_priority=rank)
+                updates.append((rank, json.dumps(row), namespace, key))
+            queue.conn.executemany("""
+                UPDATE discovery_queue SET priority=?,payload=? WHERE namespace=? AND key=?
+            """, updates)
+        selected = queue.claim(limit)
+        return selected, queue.due_count()
 
 
 def _validate_identity(asset, expected):
@@ -260,7 +302,11 @@ def parse_asset(asset: dict, row: dict = None, *, now: datetime = None,
         return {}
     row = row or {}
     _validate_identity(asset, row)
-    title = html.unescape(asset.get("assetShortDesc") or row.get("assetShortDescription") or "")
+    title = _text_field(asset, "assetShortDesc")
+    if not title and not row.get("_deadline_conflict") and (
+            asset.get("auctionId") is None or row.get("auctionId") is None
+            or _id_equal(asset["auctionId"], row["auctionId"])):
+        title = _text_field(row, "assetShortDescription")
     end = _effective_end(asset, row)
     if not end or asset_closed_reason(asset, row, now=now) or display_unavailable(asset):
         return {}
@@ -277,9 +323,18 @@ def parse_asset(asset: dict, row: dict = None, *, now: datetime = None,
         bid = None
     photos = asset.get("assetPhotos") or []
     photo = urljoin("https://files.lqdt1.com", photos[0]) if photos and isinstance(photos[0], str) else ""
+    # The native detail owns these fields. Never promote maker/model from an
+    # old search card, an unidentified response or neighbouring catalog items.
+    metadata = {}
+    if asset.get("assetId") and asset.get("accountId"):
+        for source, dest in (("makebrand", "brand"), ("model", "model"), ("assetCategory", "categories")):
+            value = _text_field(asset, source)
+            if value:
+                metadata[dest] = value
     return {
         "id": BaseScraper()._make_id(platform.lower(), f"{account_id}/{asset_id}/{asset.get('auctionId', '')}"),
         "platform": platform, "title": title,
+        **metadata,
         "price": f"{bid} {currency} (current bid)" if bid is not None else "See listing",
         "url": f"https://{host}/en/asset/{asset_id}/{account_id}",
         "location": ", ".join(str(asset.get(k) or row.get(k) or "") for k in ("city", "state", "country")).strip(", "),
@@ -324,7 +379,7 @@ class GovDealsScraper(BaseScraper):
                         # classifier decides identity, never a title-only gate.
                         candidate = {**row, "title": title,
                             "url": f"https://{self.host}/en/asset/{identity[1]}/{identity[0]}",
-                            "_discovery_priority": 0 if has_zeta_signal(title) else 1}
+                            "_discovery_priority": auction_card_priority(row), "_auction_rank_version": 1}
                         old = candidates_by_id.get(identity)
                         if old is not None:
                             already_conflicted = bool(old.get("_deadline_conflict"))
@@ -344,7 +399,7 @@ class GovDealsScraper(BaseScraper):
                     if len(rows) < 100:
                         break
             candidates = list(candidates_by_id.values())
-            selected, deferred = stage(self.name, candidates, 30)
+            selected, deferred = stage_auction_details(self.name, candidates, 30)
             self.coverage_stats = {"candidates": len(candidates), "detail_deferred": deferred,
                                    "detail_checked": 0, "detail_unverified": 0,
                                    "detail_visibility_held": 0, "detail_closed": 0, "detail_http_204": 0,
@@ -371,7 +426,10 @@ class GovDealsScraper(BaseScraper):
                     if incomplete:
                         self.coverage_stats["detail_unverified"] += 1
                         self.content_failures.append("auction detail incomplete; retained for retry")
-                    if listing and has_zeta_signal(listing["title"] + " " + listing["description"]):
+                    if listing and (has_zeta_signal(listing["title"] + " " + listing["description"])
+                                    or is_zeta_violin(listing["title"], listing["description"],
+                                        brand=listing.get("brand", ""), model=listing.get("model", ""),
+                                        categories=listing.get("categories", ()))):
                         results.append(listing)
                 except Exception as exc:
                     complete(self.name, row, 3600)
