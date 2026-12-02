@@ -301,6 +301,13 @@ def availability_conflict(listing: dict, state: str) -> bool:
     from source_review import market_hold
     from config import Config
     from retail_catalog import product_key
+    market = marketplace_status.target(listing.get('url', ''))
+    if market and state in ('unknown', 'live'):
+        if market[0] == 'Bonhams' and state != 'live':
+            return True
+        if market[0] == 'Kleinanzeigen' and (marketplace_status.kleinanzeigen_badge(listing.get('title'))
+                or listing.get('_klein_badged_id') == market[1]):
+            return True
     if state in ('unknown', 'live') and Config.CONDITION == 'used':
         key = product_key(listing.get('url', ''))
         if key:
@@ -536,7 +543,7 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
     # Keep the original verdict but capture that stronger evidence first.
     mercari_text_closed = bool(reason and original_mercari and status in (200, 203))
     if reason and not mercari_text_closed:
-        if market and market[0] in ('Kijiji', 'Vinted') and status in (404, 410) and checked_at is not None:
+        if market and market[0] in ('Kijiji', 'Vinted', 'Bonhams') and status in (404, 410) and checked_at is not None:
             listing['_market_stock_observation'] = ('closed', checked_at)
         return "dead", reason
     if status >= 400:
@@ -580,12 +587,12 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
         if stock in ('held', 'mismatch'):
             listing['_availability_conflict'] = message
             return 'unknown', message
-    if market and market[0] == 'Vinted':
+    if market and market[0] in ('Vinted', 'Bonhams'):
         if market_status and market_status[0] == 'live':
             if checked_at is not None:
                 listing['_primary_available_at'] = checked_at
             return 'live', market_status[1]
-        return 'unknown', 'Vinted: disponibilitatea ofertei nu a putut fi confirmată'
+        return 'unknown', market[0] + ': disponibilitatea ofertei nu a putut fi confirmată'
     if listing.get('_native_mail') or (market and market[0] in ('Kleinanzeigen', 'Kijiji')):
         from native_mail_primary import prepare_page
         native_status = prepare_page(soup, final_url)
@@ -830,19 +837,32 @@ async def verify_offer(listing: dict, client) -> tuple:
     listing.pop('_mercari_stock_observation', None)
     listing.pop('_market_stock_observation', None)
     listing.pop('_catalog_page_used', None)
-    state, reason = await _verify_offer(listing, client)
     market = marketplace_status.target(listing.get('url', ''))
+    started = time.time()
+    listing.pop('_bonhams_bid_until', None)
+    if market and market[0] == 'Kleinanzeigen' and marketplace_status.kleinanzeigen_badge(listing.get('title')):
+        listing['_klein_badged_id'] = market[1]
+    state, reason = await _verify_offer(listing, client)
     if market:
         observation = listing.pop('_market_stock_observation', None)
+        if (market[0] == 'Kleinanzeigen' and observation is None and state in ('unknown', 'live')
+                and (listing.get('_klein_badged_id') == market[1] or marketplace_status.kleinanzeigen_badge(listing.get('title')))):
+            # An incomplete fetch can replace the title. Keep this ad on hold
+            # across search providers until a newer first-party observation.
+            observation = ('held', started)
         if observation and (observation[0] != 'live' or state == 'live'):
-            marketplace_status.remember(market, *observation)
+            if market[0] == 'Kleinanzeigen' and observation[0] == 'live':
+                listing.pop('_klein_badged_id', None)
+            marketplace_status.remember(market, *observation, valid_until=listing.get('_bonhams_bid_until'))
         held = marketplace_status.hold(listing['url'])
         if observation and observation[0] in ('held', 'closed') and not held:
             # A slower response can arrive after an explicitly reopened listing.
             # Do not bury the offer using superseded evidence.
             listing['_availability_conflict'] = market[0]+': a sosit o observație mai nouă pentru acest ID'
             return 'unknown', listing['_availability_conflict']
-        if held and state in ('live', 'unknown'):
+        if held == 'unverified' and state == 'live':
+            return 'unknown', 'Bonhams: termenul lotului trebuie reverificat'
+        if held in ('closed', 'held') and state in ('live', 'unknown'):
             if held == 'closed':
                 return 'dead', market[0]+': anunț încheiat pentru același ID'
             listing['_availability_conflict'] = market[0]+': anunț indisponibil pentru același ID'

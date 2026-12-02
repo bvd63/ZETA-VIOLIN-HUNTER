@@ -1,11 +1,12 @@
 """First-party stock for supported individual marketplace listings."""
 import json
 import re
+import time
 from urllib.parse import unquote, urljoin, urlsplit
 
 from native_mail import item_key as mail_item_key
 from retail_catalog import product_key as retail_key
-from provider_state import observed_stock, record_stock
+from provider_state import stock_record, record_stock
 
 PREFIX = 'availability:marketplace_item:'
 RANK = {'live': 0, 'held': 1, 'closed': 2}
@@ -19,10 +20,13 @@ def target(url):
     if retail:
         return ('Retail catalog', retail)
     lower = url.lower()
-    if not any(domain in lower for domain in ('kleinanzeigen.de', 'kijiji.ca', 'vintageandrare.com', 'vinted.')):
+    if not any(domain in lower for domain in ('kleinanzeigen.de', 'kijiji.ca', 'vintageandrare.com', 'vinted.', 'bonhams.com')):
         return None
     try:
         parts = urlsplit(url)
+        if (parts.hostname or '').endswith('bonhams.com'):
+            from bonhams_availability import lot_key
+            return lot_key(parts)
         if 'vinted.' in (parts.hostname or ''):
             from vinted_availability import MARKETS, ITEM_PATH
             host = (parts.hostname or '').removeprefix('www.')
@@ -48,14 +52,25 @@ def target(url):
 def hold(url, conn=None):
     key = target(url)
     if key:
-        state = observed_stock(PREFIX + ':'.join(key), conn)
+        record = stock_record(PREFIX + ':'.join(key), conn)
+        state = record.get('state')
         if state in ('held', 'closed'):
             return state
+        if key[0] == 'Bonhams' and not (state == 'live' and record.get('until', 0) > time.time()):
+            return 'unverified'
     return ''
 
 
-def remember(key, state, observed):
-    record_stock(PREFIX, {':'.join(key): state}, observed, RANK)
+def remember(key, state, observed, *, valid_until=None):
+    record_stock(PREFIX, {':'.join(key): state}, observed, RANK, valid_until=valid_until)
+
+
+def kleinanzeigen_badge(title):
+    status = re.match(r'^(Gelöscht|Verkauft|Abgelaufen|Reserviert)\s*[•·]\s*\S', title.strip() if isinstance(title, str) else '', re.I)
+    if status:
+        if status[1].casefold() == 'reserviert':
+            return 'held', 'Kleinanzeigen: Reserviert în titlul anunțului'
+        return 'closed', 'Kleinanzeigen: '+status[1]+' în titlul anunțului'
 
 
 def _kleinanzeigen(soup, identifier, listing, canonical):
@@ -73,11 +88,16 @@ def _kleinanzeigen(soup, identifier, listing, canonical):
         listing['_primary_content_checked'] = True
         # A translated string in a script or a sold accessory mentioned in the
         # description has no bearing on the violin. This is the main title badge.
-        status = re.match(r'^(Gelöscht|Verkauft|Abgelaufen|Reserviert)\s*[•·]\s*\S', listing['title'], re.I)
+        status = kleinanzeigen_badge(listing['title'])
         if status:
-            if status[1].casefold() == 'reserviert':
-                return 'held', 'Kleinanzeigen: Reserviert în titlul anunțului'
-            return 'closed', 'Kleinanzeigen: '+status[1]+' în titlul anunțului'
+            return status
+    if canonical:
+        # Some templates leave the visible heading unbadged and put the
+        # platform status only in the browser or share title for this item.
+        for tag in soup.select('head title, head meta[property="og:title"][content]'):
+            badge = kleinanzeigen_badge(tag.get('content') or tag.get_text(' ', strip=True))
+            if badge:
+                return badge
     if product:
         body = product.select_one('#viewad-description-text, [itemprop="description"]')
         if body:
@@ -180,6 +200,9 @@ def inspect(soup, url, key, listing, *, complete=True):
         return 'mismatch', 'Adresă canonică nevalidă'
     if any(target(link) != key for link in canonicals):
         return 'mismatch', 'ID canonic diferit de cel al anunțului'
+    if key[0] == 'Bonhams':
+        from bonhams_availability import inspect as inspect_bonhams
+        return inspect_bonhams(soup, key[1], listing)
     if key[0] == 'Retail catalog':
         return None  # The shared Product/Offer parser supplies stock and condition.
     if key[0] == 'Vinted':

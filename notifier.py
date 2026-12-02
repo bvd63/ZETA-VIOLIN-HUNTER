@@ -98,9 +98,10 @@ class TelegramNotifier:
         from source_review import hold_reason
         from offer_verifier import availability_conflict
         def held():
-            return hold_reason(listing.get('url','')) or availability_conflict(listing,listing.get('verification','unknown'))
+            state = listing.get('verification', 'unknown')
+            return state in ('dead', 'non_sale') or hold_reason(listing.get('url', '')) or availability_conflict(listing, state)
         if held():
-            log.info('Notification retained: source under owner-requested review')
+            log.info('Notification retained by availability or owner-review check')
             return False
         from alert_receipts import AlertReceipts
         receipts = AlertReceipts()

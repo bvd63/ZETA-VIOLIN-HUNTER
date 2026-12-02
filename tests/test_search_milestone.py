@@ -119,7 +119,12 @@ class MilestoneTests(unittest.IsolatedAsyncioTestCase):
                 {'title':'Zeta JV45','link':'https://www.facebook.com/marketplace/item/123456/','snippet':'Used Zeta jazz fusion'},
                 {'title':'Other','link':'https://www.facebook.com/marketplace/toronto/'}]})
         original=s.make_client
-        with patch.object(Config,'SERPER_API_KEY','fixture'),patch.object(s,'make_client',side_effect=lambda **kw:original(transport=httpx.MockTransport(handler),**kw)):
+        # Auxiliary calls need surplus after the remaining scheduled slots.
+        # This fixture tests the POST and its deduplication on a surplus day.
+        surplus_day = datetime(2026, 11, 30, 12, tzinfo=timezone.utc).timestamp()
+        with (patch('scrapers.facebook_international.time.time', return_value=surplus_day),
+              patch.object(Config, 'SERPER_API_KEY', 'fixture'),
+              patch.object(s, 'make_client', side_effect=lambda **kw: original(transport=httpx.MockTransport(handler), **kw))):
             found=await s.search();again=await s.search()
         self.assertEqual(len(requests),2);self.assertEqual(len(found),2);self.assertEqual(again,[])
         self.assertEqual(read('facebook:international:index:cursor'),2)

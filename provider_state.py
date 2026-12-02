@@ -37,11 +37,12 @@ def write(key: str, value) -> None:
         conn.commit()
 
 
-def record_stock(prefix, states, observed, rank):
+def record_stock(prefix, states, observed, rank, *, valid_until=None):
     """Keep the newest item observation, and the stronger negative at equal time."""
     if type(observed) not in (float, int) or not math.isfinite(observed) or observed <= 0:
         return
-    rows = [(prefix + key, json.dumps({'state': state, 'at': observed, 'rank': rank[state]}))
+    expiry = {} if valid_until is None else {'until': valid_until}
+    rows = [(prefix + key, json.dumps({'state': state, 'at': observed, 'rank': rank[state], **expiry}))
             for key, state in states.items() if state in rank and key]
     if rows:
         with store() as conn:
@@ -52,13 +53,17 @@ def record_stock(prefix, states, observed, rank):
             conn.commit()
 
 
-def observed_stock(key, conn=None):
+def stock_record(key, conn=None):
     if conn is None:
-        return read(key, {}).get('state', '')
+        return read(key, {})
     if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='provider_state'").fetchone():
-        return ''
+        return {}
     row = conn.execute('SELECT value FROM provider_state WHERE key=?', (key,)).fetchone()
-    return json.loads(row[0]).get('state', '') if row else ''
+    return json.loads(row[0]) if row else {}
+
+
+def observed_stock(key, conn=None):
+    return stock_record(key, conn).get('state', '')
 
 
 def reserve(provider: str, units: int, rolling_limit: int, daily_limit: int, now: float = None) -> bool:

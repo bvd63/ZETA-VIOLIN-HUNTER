@@ -3,6 +3,15 @@
 > Single source of truth for every AI coding session on this repo.
 > Read this file BEFORE writing any code.
 
+## December 2 — closed marketplace alerts
+
+Kleinanzeigen sometimes exposes its status only as a badge at the start of the title.
+Keep a discovered badge attached to that ad ID through an incomplete detail read.
+A fresh, matching native live observation can clear it. Bonhams requires its own
+auction and lot numbers, an offered lot and a future bidding deadline before delivery.
+Persist the deadline with the observation so Telegram and Pushover reminders also
+respect it. An inaccessible catalog entry stays eligible for a primary recheck.
+
 ## November 30 — second-hand discovery
 
 Cycle 237 sent two unconfirmed Tavily leads after their item pages returned 403.

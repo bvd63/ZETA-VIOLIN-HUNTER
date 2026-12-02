@@ -233,6 +233,87 @@ class MarketplaceStatusTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(calls[-1].headers['Cache-Control'],'no-cache')
                 self.assertEqual(bool(stock.hold(url)),expected=='dead')
 
+    async def test_december_alerts_at_dispatch(self):
+        from notifier import TelegramNotifier
+        bot = TelegramNotifier('test', 'chat')
+        bot._request = AsyncMock(return_value={'ok': True, 'result':{'message_id':7}})
+        for ident in ('3559324497','3566878884','3557817254','3580026666'):
+            item = {'url':DE.replace(DE_ID, ident), 'title':'Gelöscht • Zeta Jazz Fusion Violin',
+                    'verification':'unknown'}
+            self.assertFalse(await bot._send_violin(item, 'test', photo=False))
+        bon = {'url':'https://bonhams.com/auctions/14779/lot/301/', 'title':'Vanessa-Mae’s Zeta JV-204'}
+        for state in ('unknown','live','dead'):
+            self.assertFalse(await bot._send_violin({**bon,'verification':state}, 'test', photo=False))
+        bot._request.assert_not_awaited()
+        good = {'url':DE.replace(DE_ID,'3587173712'), 'title':'Zeta Jazz Fusion Geige', 'verification':'live'}
+        self.assertTrue(await bot._send_violin(good, 'test', photo=False))
+        bot._request.assert_awaited_once()
+
+    async def test_german_badge_survives_partial_read_and_confirmed_live_can_reopen(self):
+        item = {'url':DE, 'source':'search', 'title':'Gelöscht • Zeta Jazz Fusion Geige'}
+        for page,blocked in ((german({}).split('<script>')[0], True), (german(LIVE), False)):
+            with patch('offer_verifier.public_dns',AsyncMock(return_value=True)), patch('primary_page_reserve.fresh_primary_page',AsyncMock(return_value=None)):
+                async with httpx.AsyncClient(transport=httpx.MockTransport(lambda req: httpx.Response(200,text=page))) as client:
+                    state, _ = await verify_offer(item,client)
+            self.assertEqual(availability_conflict(item,state), blocked)
+            self.assertEqual(availability_conflict({'url':DE,'title':'Zeta Geige'},'unknown'), blocked)
+        primary = german(LIVE).replace('</head>', '<title>Verkauft · Zeta Geige</title></head>')
+        self.assertEqual(self.examine(DE,primary)[0], 'dead')
+        for title in ('Reserviert • Zeta', ' Abgelaufen · Zeta'):
+            self.assertTrue(availability_conflict({'url':DE, 'title':title}, 'unknown'))
+        self.assertFalse(availability_conflict({'url':DE,'title':'Zeta Geige','description':'Gelöscht • andere Anzeige'}, 'unknown'))
+
+    async def test_bonhams_archive_and_current_lot_through_delivery_and_reminders(self):
+        from datetime import datetime, timezone
+        url = 'https://bonhams.com/auctions/14779/lot/301/'
+        canonical = 'https://www.bonhams.com/auction/14779/lot/301/vanessa-maes-zeta/'
+        self.assertEqual(stock.target(url),stock.target(canonical))
+        for invalid in (url.replace('.com/', '.com.example/'), url.replace('bonhams.com','user@bonhams.com'),
+                        url.replace('301/','301/more/nested/')):
+            self.assertIsNone(stock.target(invalid))
+        future = time.time() + 86400
+        iso = lambda ts: datetime.fromtimestamp(ts, timezone.utc).isoformat()
+        sale = {'iSaleNo':14779,'sSaleType':'PUBLIC','sSaleStatus':'FINISHED',
+                'dates':{'end':{'datetime':'2007-01-18T23:59:59+00:00'}}}
+        lot = {'iSaleNo':{'iSaleNo':14779},'iSaleLotNo':301,'sSaleLotNoA':'','sDesc':'Zeta JV-204',
+               'sCatalogDesc':'<p>Used 1993 Zeta violin.</p>', 'sLotStatus':'BI','isToBeSold':False}
+        def html(sale, lot):
+            data = {'query':{'auctionId':'14779','lotId':'301'},'props':{'pageProps':{'auction':sale,'lot':lot}}}
+            return (f'<head><link rel="canonical" href="{canonical}"></head><h1>Similar items</h1>'
+                    '<aside>Already sold in 1995</aside><script type="application/json" id="__NEXT_DATA__">'+json.dumps(data)+'</script>')
+        item = {'source':'search','url':url,'title':'Vanessa-Mae ZETA Quartet JV-204'}
+        async def verify(code, body):
+            with patch('offer_verifier.public_dns',AsyncMock(return_value=True)), patch('primary_page_reserve.fresh_primary_page',AsyncMock(return_value=None)):
+                async with httpx.AsyncClient(transport=httpx.MockTransport(lambda req: httpx.Response(code,text=body))) as client:
+                    return (await verify_offer(item,client))[0]
+        self.assertEqual(await verify(403,''), 'unknown')
+        self.assertTrue(availability_conflict(item,'unknown'))
+        self.assertEqual(await verify(200,html(sale,lot)), 'dead')
+        self.assertEqual(stock.hold(canonical),'closed')
+        sale.update(sSaleStatus='READY',dates={'end':{'datetime':iso(future)}})
+        lot.update(isToBeSold=True, sLotStatus='NEW',hammerTime={'datetime':'2007-01-18T11:00:00+00:00'})
+        state = await verify(200,html(sale,lot))
+        self.assertEqual(state, 'live')
+        self.assertEqual(item['title'], 'Zeta JV-204')
+        self.assertFalse(availability_conflict(item,state))
+        self.assertEqual(await verify(403,''), 'unknown')
+        self.assertTrue(availability_conflict(item,'unknown'))
+        receipts = AlertReceipts()
+        self.addCleanup(receipts.close)
+        receipt = receipts.prepare('chat', item,'test')
+        receipts.delivered(receipt)
+        self.assertTrue(receipts.is_pending(receipt))
+        with patch('marketplace_status.time.time',return_value=future+1):
+            self.assertFalse(receipts.is_pending(receipt))
+            self.assertEqual(receipts.claim_due('chat'),[])
+            self.assertEqual(receipts.claim_push_due('chat'),[])
+            self.assertTrue(availability_conflict(item,'live'))
+        self.assertEqual(self.examine(url, html(sale,{**lot, 'iSaleLotNo':999}))[0],'unknown')
+        self.assertEqual(self.examine(url, html({**sale,'iSaleNo':22},lot))[0],'unknown')
+        self.assertEqual(self.examine(url, html({**sale, 'sSaleType':'ONLINE'},lot))[0],'dead')
+        self.assertEqual(self.examine(url, html({**sale,'dates':{}},lot))[0],'unknown')
+        self.assertEqual(self.examine(url,'<h1>ZETA JV5</h1><p>Price $2000, place bid</p>')[0],'unknown')
+
     def test_other_item_or_price_only_cannot_authorize_sale_or_stock(self):
         self.assertEqual(stock.target(VR+'?ref=kijiji.ca'), ('Vintage & Rare', VR_ID))
         self.assertEqual(stock.target(DE.replace('www.', 'm.')), ('Kleinanzeigen', DE_ID))
