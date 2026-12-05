@@ -256,7 +256,7 @@ class ApifyFacebookScraper(BaseScraper):
         with store() as conn:
             conn.execute("BEGIN IMMEDIATE")
             period = datetime.now(timezone.utc).strftime("%Y-%m")
-            used = spent_micro(conn, period)
+            used = spent_micro(conn, period) - spent_micro(conn, period, 'north_america')
             units = _money(cap)
             if phase=='leboncoin':
                 local = spent_micro(conn, period, phase)
@@ -369,8 +369,9 @@ class ApifyFacebookScraper(BaseScraper):
             self.failures.append("Apify partial coverage: dataset contains collection errors")
         return rows
 
-    async def _start(self, client: httpx.AsyncClient, phase: str, urls: list, cap: float) -> tuple:
-        reservation = self._reserve(phase, cap)
+    async def _start(self, client: httpx.AsyncClient, phase: str, urls: list, cap: float, *, reservation=None) -> tuple:
+        if reservation is None:
+            reservation = self._reserve(phase, cap)
         if not reservation:
             return "", []
         # Keep the submitted URLs when resuming a billed run after restart.
@@ -383,12 +384,16 @@ class ApifyFacebookScraper(BaseScraper):
                     [(target['url'], time.time()+18*3600, 'detail POST may be billed; awaiting outcome') for target in urls])
             conn.commit()
         task = Config.APIFY_DETAILS_TASK_ID if phase == 'details' else Config.APIFY_DISCOVERY_TASK_ID
-        if phase in ('discovery','regional'):
+        if phase in ('discovery','regional','north_america'):
             for target in urls:
                 self.record_discovery_query(target["url"])
+        limits = {'discovery':5, 'regional':2}
+        if phase == 'north_america':
+            from facebook_sweep import RESULTS_PER_URL
+            limits[phase] = RESULTS_PER_URL
         result = await self._request(client, "POST", f"/actor-tasks/{task}/runs",
             params={"maxTotalChargeUsd": cap, "timeout": 180, "memory": 4096, "restartOnError": "false"},
-            json={"startUrls": urls, "resultsLimit": 5 if phase == "discovery" else 2 if phase=='regional' else len(urls),
+            json={"startUrls": urls, "resultsLimit": limits.get(phase, len(urls)),
                   "includeListingDetails": phase == "details"})
         run_id = result["data"]["id"]
         if not isinstance(run_id, str) or not IDENTIFIER.fullmatch(run_id):
@@ -404,7 +409,7 @@ class ApifyFacebookScraper(BaseScraper):
         with store() as conn:
             expected = {row[0] for row in conn.execute('SELECT url FROM apify_batch_targets WHERE reservation=?', (reservation,))}
             job=conn.execute('SELECT created,run_id FROM apify_jobs WHERE id=? AND phase=?',(reservation,phase)).fetchone()
-            if phase in ('discovery', 'regional') and job and job[1] and hasattr(self, '_geography'):
+            if phase in ('discovery', 'regional', 'north_america') and job and job[1] and hasattr(self, '_geography'):
                 report = search_geography(expected, rows)
                 report.update(phase=phase, run_id=job[1],
                               dataset='expired' if expired else 'resumed' if resumed else 'fresh')
@@ -455,7 +460,7 @@ class ApifyFacebookScraper(BaseScraper):
                         log.info('Apify %s older/conflicting observation ignored for %s; newer evidence retained',phase,url)
                         continue
                     listing = retain_known_negative_flags(listing,old_candidate,old_detail)
-                if phase in ('discovery','regional'):
+                if phase in ('discovery','regional','north_america'):
                     if not previous and unavailable(listing):
                         # A first-seen SOLD/hidden card is still evidence. Keep
                         # its bound negative so a later index hit cannot seed
@@ -487,7 +492,7 @@ class ApifyFacebookScraper(BaseScraper):
                         continue
                 url = listing["url"]
                 observed.add(url)
-                if phase in ('discovery','regional'):
+                if phase in ('discovery','regional','north_america'):
                     conn.execute("INSERT INTO apify_items (url,candidate) VALUES (?,?) ON CONFLICT(url) DO UPDATE SET candidate=excluded.candidate",
                                  (url, json.dumps(listing, ensure_ascii=False)))
                 else:
@@ -522,6 +527,10 @@ class ApifyFacebookScraper(BaseScraper):
                     conn.execute('INSERT OR REPLACE INTO apify_item_attempts VALUES (?,?,?,?)',
                                  (url, failures, time.time() + delay, 'detail missing/no_items; not sold proof'))
                     log.warning('Apify detail %s deferred for %sh; candidate retained', url, delay // 3600)
+            if phase == 'north_america':
+                from facebook_sweep import consume_native
+                consume_native(conn,reservation,observed,report,
+                    'expired' if expired else 'partial' if self.failures else 'dataset_read')
             conn.execute("UPDATE apify_jobs SET done=1 WHERE id=?", (reservation,))
             conn.commit()
         return observed

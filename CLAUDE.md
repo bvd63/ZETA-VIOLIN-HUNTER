@@ -3,6 +3,10 @@
 > Single source of truth for every AI coding session on this repo.
 > Read this file BEFORE writing any code.
 
+## December 5 — Facebook Marketplace in the US and Canada
+
+The separate national worker rotates 665 localities and revisits markets with evidence of a recent Zeta sale, a relevant Marketplace listing, or a fiddle community. See [national search, funding and evidence](docs/apify-facebook.md#us-and-canadian-marketplace-sweep). Geographic plans, submitted targets, attributed cards, verification and delivery are distinct observations. Inspect the private status and worker logs before reporting actual coverage.
+
 ## December 2 — closed marketplace alerts
 
 Kleinanzeigen sometimes exposes its status only as a badge at the start of the title.

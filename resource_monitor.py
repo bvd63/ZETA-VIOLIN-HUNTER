@@ -52,7 +52,10 @@ def apify_auxiliary_capacity(conn, account: dict, now=None) -> dict:
         local_protected = money(days_left * Config.RUNS_PER_DAY * pair)
         account_protected = money(math.ceil((end - now).total_seconds() / 86400)
                                   * Config.RUNS_PER_DAY * pair)
-        local_used = spent_micro(conn, now.strftime('%Y-%m'))
+        period = now.strftime('%Y-%m')
+        local_used = spent_micro(conn, period)
+        if 'phase' in {row[1] for row in conn.execute('PRAGMA table_info(apify_jobs)')}:
+            local_used -= spent_micro(conn, period, 'north_america')
         unmetered = unmetered_micro(conn, checked)
         local_room = money(Config.APIFY_MONTHLY_LIMIT_USD) - local_used - local_protected
         account_room = money(included - spent) - account_protected - unmetered

@@ -1,0 +1,122 @@
+"""Offline regressions for the US/Canada sweep. Each test uses an isolated database."""
+import json
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from unittest.mock import AsyncMock, patch
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+import database
+from config import Config
+from discovery_queue import DiscoveryQueue
+import facebook_sweep as sweep
+from provider_state import read, write
+from scrapers.apify_facebook import ApifyFacebookScraper, store
+
+
+class SweepTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.enterContext(patch.object(database, 'DB_PATH', str(Path(temp.name)/'test.db')))
+
+    def test_geography_and_priority(self):
+        cities, by_slug = sweep.catalogue()
+        self.assertEqual(len(cities), len(by_slug))
+        regions = {(c.country,c.region) for c in cities}
+        self.assertEqual({r for cc,r in regions if cc=='CA'},set('AB BC MB NB NL NS NT NU ON PE QC SK YT'.split()))
+        self.assertEqual({r for cc,r in regions if cc=='US'},set('AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY'.split()))
+        self.assertEqual({(c.country,c.region) for i in range(13) for c in sweep.batch(i).values()}, regions)
+        self.assertEqual({c for i in range((len(cities)+4)//5) for c in sweep.batch(i).values()},set(cities))
+        for i in range(len(sweep.FOCUS)):
+            targets = sweep.batch(i)
+            self.assertIn(by_slug[sweep.FOCUS[i]], targets.values())
+            for url in targets:
+                self.assertEqual(urlsplit(url).netloc, 'www.facebook.com')
+                self.assertRegex(urlsplit(url).path, r'^/marketplace/[a-zA-Z0-9_-]+/search/$')
+        self.assertIn('Owensboro', sweep.index_query(by_slug['bowling-green-ky'],0))
+        self.assertGreater(sweep.FOCUS.count('billings-mt'), sweep.FOCUS.count('ottawa'))
+        self.assertTrue({'JV5','JLP','JV45','Jazz Fusion','Zeta','Zetta'}<=set(sweep.ALIASES))
+        self.assertTrue(any('5-string' in a for a in sweep.ALIASES))
+        self.assertEqual(len(sweep.coverage()['planned_by_region']),64)
+
+    def test_refused_or_uncertain_reservation(self):
+        targets = sweep.batch(0)
+        with store() as conn:
+            sweep.tables(conn)
+            self.assertIsNone(sweep.reserve_batch(conn,targets,0,time.time())[0])
+        with store() as conn:
+            self.assertEqual(conn.execute('SELECT count(*) FROM apify_batch_targets').fetchone()[0],0)
+        with patch('resource_monitor.apify_auxiliary_capacity', return_value={'account_headroom_usd':100}):
+            with store() as conn:
+                rid, _ = sweep.reserve_batch(conn,targets,0,time.time())
+                self.assertTrue(rid)
+            with store() as conn:
+                self.assertIsNone(sweep.reserve_batch(conn,sweep.batch(1),1,time.time())[0])
+            with store() as conn:
+                self.assertEqual(conn.execute('SELECT count(*) FROM apify_jobs').fetchone()[0],1)
+
+    async def test_native_transport_queue_availability_and_attribution(self):
+        requests = []
+        first_url = next(iter(sweep.batch(0)))
+        def respond(req):
+            requests.append(req)
+            if req.method=='POST':
+                return httpx.Response(201,json={'data':{'id':'Run001'}})
+            if '/actor-runs/' in req.url.path:
+                return httpx.Response(200,json={'data':{'id':'Run001','status':'SUCCEEDED','defaultDatasetId':'Data001'}})
+            base = {'marketplace_listing_title':'Zeta Jazz Fusion JV5 5-string',
+                    'location':{'reverse_geocode':{'state':'KY'}}, 'is_live':True, 'is_pending':False}
+            def row(i, **kwargs):
+                return {**base, 'listingUrl':f'https://www.facebook.com/marketplace/item/{i}/', **kwargs}
+            return httpx.Response(200,json=[row(111,facebookUrl=first_url,is_sold=False),
+                row(111,facebookUrl=first_url,is_sold=False),row(222,facebookUrl=first_url,is_sold=True),
+                row(333,is_sold=False),row(444,facebookUrl=first_url,is_pending=True)])
+        with patch.object(ApifyFacebookScraper,'is_configured',return_value=True), patch.object(
+            ApifyFacebookScraper,'make_client',side_effect=lambda **kw:httpx.AsyncClient(transport=httpx.MockTransport(respond),**kw)), patch(
+            'resource_monitor.apify_auxiliary_capacity',return_value={'account_headroom_usd':100}):
+            result = await sweep.native_tick()
+        self.assertEqual(result['raw'],5)
+        self.assertEqual(result['attributed_item_target_pairs'],3)
+        submitted = json.loads(requests[0].content)
+        self.assertEqual({u['url'] for u in submitted['startUrls']},set(sweep.batch(0)))
+        self.assertEqual(submitted['resultsLimit'],sweep.RESULTS_PER_URL)
+        with DiscoveryQueue(sweep.NS) as queue:
+            queued = [r[0] for r in queue.conn.execute('SELECT key FROM discovery_queue')]
+            self.assertEqual(len(queued),2)
+            self.assertFalse(any('222' in u or '444' in u for u in queued))
+            self.assertEqual(queue.conn.execute('SELECT count(*) FROM facebook_sweep_targets WHERE outcome="no_attributed_items"').fetchone()[0],len(sweep.batch(0))-1)
+            self.assertEqual(queue.conn.execute('SELECT done FROM apify_jobs').fetchone()[0],1)
+
+    async def test_index_keeps_place_and_requires_item_urls(self):
+        url = 'https://www.facebook.com/marketplace/item/888/'
+        rows = [{'url':url,'title':'Zeta JV5'}, {'url':'https://www.facebook.com/groups/123','title':'Zeta'}]
+        outcomes = [(rows,2,'serper'), RuntimeError('provider unavailable')]
+        with patch.object(sweep,'index_attempt',side_effect=outcomes), patch('facebook_sweep.asyncio.sleep',new_callable=AsyncMock):
+            result = await sweep.index_tick()
+        self.assertEqual((result['state'],read('fb:sweep:index:offset')),('deferred',1))
+        self.assertEqual(read('fb:sweep:index:cursor'),0)
+        with DiscoveryQueue(sweep.NS) as queue:
+            queued = queue.claim(10)
+        self.assertEqual([r['url'] for r in queued],[url])
+        self.assertTrue(queued[0]['_query_identity_unverified'])
+        with patch.object(sweep,'index_attempt',return_value=([],0,'duckduckgo')) as attempt, patch('facebook_sweep.asyncio.sleep',new_callable=AsyncMock):
+            self.assertEqual((await sweep.index_tick())['state'],'index_read')
+        self.assertEqual((read('fb:sweep:index:cursor'),read('fb:sweep:index:offset')),(1,0))
+        self.assertNotEqual(attempt.await_args_list[0].args[1].slug, sweep.FOCUS[0])
+
+    async def test_challenge_and_unavailable_credit_are_not_zero_results(self):
+        def respond(req):
+            return httpx.Response(200, text='<form action="/anomaly">challenge</form>')
+        city = sweep.catalogue()[0][0]
+        with patch.object(Config,'SERPER_API_KEY',''):
+            async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+                with self.assertRaisesRegex(RuntimeError,'DuckDuckGo ValueError'):
+                    await sweep.index_attempt(http,city,sweep.index_query(city,0))
+        self.assertGreater(read('fb:sweep:ddg:retry'),time.time())
+
+
+if __name__ == '__main__':
+    unittest.main()

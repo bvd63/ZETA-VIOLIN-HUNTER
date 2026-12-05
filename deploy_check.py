@@ -15,6 +15,7 @@ def main():
         ("tests.test_liveness", []),
         ("tests.test_apify", []),
         ("tests.test_apify_auth", []),
+        ("tests.test_facebook_sweep", []),
         ("tests.test_leboncoin_api", []),
         ("tests.test_leboncoin_native", []),
         ("tests.test_ebay_primary", []),

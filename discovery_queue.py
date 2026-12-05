@@ -14,12 +14,16 @@ class DiscoveryQueue:
     def __init__(self, namespace: str):
         self.namespace = namespace
         self.conn = connect()
-        self.conn.execute("""CREATE TABLE IF NOT EXISTS discovery_queue (
+        self.ensure_schema(self.conn)
+        self.conn.commit()
+
+    @staticmethod
+    def ensure_schema(conn):
+        conn.execute("""CREATE TABLE IF NOT EXISTS discovery_queue (
             namespace TEXT, key TEXT, payload TEXT NOT NULL, fingerprint TEXT,
             priority INTEGER, created REAL, next_attempt REAL, attempts INTEGER DEFAULT 0,
             PRIMARY KEY(namespace,key))""")
-        self.conn.execute("CREATE INDEX IF NOT EXISTS discovery_queue_due ON discovery_queue(namespace,next_attempt)")
-        self.conn.commit()
+        conn.execute("CREATE INDEX IF NOT EXISTS discovery_queue_due ON discovery_queue(namespace,next_attempt)")
 
     def __enter__(self):
         return self
@@ -28,6 +32,11 @@ class DiscoveryQueue:
         self.conn.close()
 
     def put(self, items: list) -> None:
+        self.stage(self.conn, self.namespace, items)
+        self.conn.commit()
+
+    @staticmethod
+    def stage(conn, namespace, items):
         now = time.time()
         rows = []
         for item in items:
@@ -37,15 +46,14 @@ class DiscoveryQueue:
             fingerprint = hashlib.sha256(json.dumps(
                 [item.get(k) for k in ("title", "description", "price", "auction_end", "assetAuctionEndDateUtc")],
                 sort_keys=True).encode()).hexdigest()
-            rows.append((self.namespace, key, json.dumps(item), fingerprint,
+            rows.append((namespace, key, json.dumps(item), fingerprint,
                          item.get("_discovery_priority", 1), now, now))
-        self.conn.executemany("""INSERT INTO discovery_queue
+        conn.executemany("""INSERT INTO discovery_queue
             (namespace,key,payload,fingerprint,priority,created,next_attempt) VALUES (?,?,?,?,?,?,?)
             ON CONFLICT(namespace,key) DO UPDATE SET payload=excluded.payload,priority=excluded.priority,
             next_attempt=CASE WHEN discovery_queue.fingerprint!=excluded.fingerprint
                 THEN min(discovery_queue.next_attempt,excluded.next_attempt) ELSE discovery_queue.next_attempt END,
             fingerprint=excluded.fingerprint""", rows)
-        self.conn.commit()
 
     def claim(self, limit: int, now: float = None) -> list:
         now = time.time() if now is None else now

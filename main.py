@@ -676,11 +676,21 @@ async def reverb_incremental_tick() -> None:
 async def native_mail_tick() -> None:
     """Poll the dedicated inbox independently. Keep discovery durable if the core is busy."""
     from native_mail import poll_native_mail
+    health = await poll_native_mail()
+    if health.get('state') not in ('disabled', 'incomplete'):
+        await verify_background_candidates('search:Native mail', 'native_mail:verification')
+
+
+async def facebook_verification_tick() -> None:
+    from facebook_sweep import NS
+    if Config.FACEBOOK_NORTH_AMERICA_ENABLED:
+        await verify_background_candidates(NS, 'fb:sweep:verification')
+
+
+async def verify_background_candidates(namespace, health_key) -> None:
     from discovery_queue import DiscoveryQueue
     from provider_state import write
-    namespace = 'search:Native mail'
-    health = await poll_native_mail()
-    if health.get('state') in ('disabled', 'incomplete') or search_cycle_lock.locked():
+    if search_cycle_lock.locked():
         return
     local = _local_now()
     hours = {int(h) for h in Config.SEARCH_HOURS.split(',') if h.strip().isdigit()}
@@ -698,9 +708,9 @@ async def native_mail_tick() -> None:
                 async with httpx.AsyncClient(timeout=10, follow_redirects=False) as http:
                     ready = await _verify_search_hits(selected, db, http, dropped, namespace,
                                                       deadline=25, concurrency=2)
-                write('native_mail:verification', {'checked': time.time(), 'claimed': len(selected),
+                write(health_key, {'checked': time.time(), 'claimed': len(selected),
                       'queued_for_delivery': len(ready), **verification_counts(dropped)})
-                log.info('Native mail: %d details claimed, %d eligible queued for delivery', len(selected), len(ready))
+                log.info('%s: %d details claimed, %d eligible queued for delivery', namespace, len(selected), len(ready))
             finally:
                 db.close()
 
@@ -1033,7 +1043,8 @@ async def handle_status(request):
     if not _authorized(request):
         return web.json_response({"status": "error", "message": "unauthorized"}, status=401)
     try:
-        return web.json_response(status_tracker.get_status())
+        from facebook_sweep import coverage
+        return web.json_response({**status_tracker.get_status(), "facebook_north_america": coverage()})
     except Exception as e:
         return web.json_response({"error": str(e)}, status=500)
 
@@ -1120,6 +1131,11 @@ async def main():
 
     hours = _parse_hours(Config.SEARCH_HOURS)
     scheduler = AsyncIOScheduler()
+    from facebook_sweep import tick as facebook_sweep_tick, INTERVAL_MINUTES
+    scheduler.add_job(facebook_sweep_tick, "interval", minutes=INTERVAL_MINUTES, id="facebook-north-america",
+                      max_instances=1, coalesce=True, misfire_grace_time=60)
+    scheduler.add_job(facebook_verification_tick, "interval", minutes=1, id="facebook-national-details",
+                      max_instances=1, coalesce=True, misfire_grace_time=30)
     scheduler.add_job(resource_tick, "interval", hours=1, id="resource-monitor", max_instances=1, coalesce=True)
     from operations import backup_tick
     scheduler.add_job(backup_tick, "interval", hours=24, id="sqlite-backup", max_instances=1, coalesce=True)

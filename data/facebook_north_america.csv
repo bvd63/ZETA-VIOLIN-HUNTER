@@ -1,0 +1,666 @@
+country,region,city,slug
+US,NY,New York,nyc
+US,CA,Los Angeles,la
+US,IL,Chicago,chicago
+CA,ON,Toronto,toronto
+US,TX,Houston,houston
+CA,QC,Montreal,montreal
+US,PA,Philadelphia,philly
+US,AZ,Phoenix,phoenix
+US,TX,San Antonio,sanantonio
+US,CA,San Diego,sandiego
+US,TX,Dallas,dallas
+US,CA,San Jose,sanjose
+CA,AB,Calgary,calgary
+US,TX,Austin,austin
+US,FL,Jacksonville,jacksonville
+US,CA,San Francisco,sanfrancisco
+US,OH,Columbus,columbus
+US,TX,Fort Worth,fortworth
+US,IN,Indianapolis,indianapolis
+US,NC,Charlotte,charlotte
+CA,ON,Ottawa,ottawa
+CA,AB,Edmonton,edmonton
+US,WA,Seattle,seattle
+US,CO,Denver,denver
+US,TX,El Paso,elpaso
+US,MI,Detroit,detroit
+CA,ON,Mississauga,mississauga-on
+US,MA,Boston,boston
+US,TN,Memphis,memphis
+US,OR,Portland,portland
+CA,MB,Winnipeg,winnipeg
+US,OK,Oklahoma City,oklahoma
+US,NV,Las Vegas,vegas
+US,MD,Baltimore,baltimore
+US,DC,Washington,dc
+US,WI,Milwaukee,milwaukee
+CA,BC,Vancouver,vancouver
+US,NM,Albuquerque,albuquerque
+US,AZ,Tucson,tucson
+US,TN,Nashville,nashville
+CA,QC,Quebec,quebec
+US,CA,Fresno,fresno
+CA,ON,Hamilton,hamilton
+US,CA,Sacramento,sac
+US,MO,Kansas City,kansascity
+US,CA,Long Beach,long-beach-ca
+US,AZ,Mesa,mesa
+US,GA,Atlanta,atlanta
+US,CO,Colorado Springs,coloradosprings
+US,VA,Virginia Beach,virginiabeach
+US,NC,Raleigh,raleigh
+US,NE,Omaha,omaha
+US,FL,Miami,miami
+CA,ON,Brampton,brampton-on
+US,CA,Oakland,oakland
+US,MN,Minneapolis,minneapolis
+US,OK,Tulsa,tulsa
+CA,BC,Surrey,surrey-bc
+US,KS,Wichita,wichita
+US,LA,New Orleans,neworleans
+US,TX,Arlington,arlington
+US,OH,Cleveland,cleveland
+CA,QC,Laval,laval-qc
+US,CA,Bakersfield,bakersfield-ca
+US,HI,Honolulu,honolulu
+US,FL,Tampa,tampa
+CA,NS,Halifax,halifax
+US,CA,Anaheim,anaheim-ca
+CA,ON,London,london-on
+US,CA,Santa Ana,santa-ana-ca
+US,TX,Corpus Christi,corpus-christi-tx
+US,CA,Riverside,riverside-ca
+US,MO,St. Louis,stlouis
+CA,ON,Oshawa,oshawa-on
+US,CA,Stockton,stockton-ca
+US,PA,Pittsburgh,pittsburgh
+US,AK,Anchorage,anchorage
+CA,BC,Okanagan,okanagan-bc
+US,OH,Cincinnati,cincinnati
+CA,BC,Victoria,victoria
+US,NV,Henderson,henderson-nv
+US,NC,Greensboro,greensboro-nc
+US,MN,Saint Paul,saint-paul-mn
+US,TX,Plano,plano-tx
+US,NJ,Newark,newark-nj
+US,OH,Toledo,toledo-oh
+US,NE,Lincoln,lincoln-ne
+US,FL,Orlando,orlando
+US,CA,Chula Vista,chula-vista-ca
+CA,ON,Markham,markham-on
+US,AZ,Chandler,chandler-az
+US,IN,Fort Wayne,fort-wayne
+US,NY,Buffalo,buffalo
+US,NC,Durham,durham-nc
+US,FL,St. Petersburg,saint-petersburg-fl
+US,CA,Irvine,irvine-ca
+US,TX,Laredo,laredo-tx
+US,TX,Lubbock,lubbock-tx
+US,WI,Madison,madison
+US,AZ,Gilbert,gilbert-az
+US,VA,Norfolk,norfolk-va
+US,KY,Louisville,louisville
+CA,QC,Gatineau,gatineau-qc
+US,NV,Reno,reno
+US,AZ,Glendale,glendale-az
+CA,ON,Vaughan,vaughan-on
+US,FL,Hialeah,hialeah-fl
+US,TX,Garland,garland-tx
+US,AZ,Scottsdale,scottsdale-az
+US,TX,Irving,irving-tx
+US,VA,Chesapeake,chesapeake-va
+US,NV,North Las Vegas,north-las-vegas-nv
+US,CA,Fremont,fremont-ca
+CA,QC,Longueuil,longueuil-qc
+US,LA,Baton Rouge,batonrouge
+US,KY,Lexington,lexington
+US,VA,Richmond,richmond
+US,CA,San Bernardino,san-bernardino-ca
+US,WA,Spokane,spokane
+US,AL,Birmingham,birmingham-al
+US,CA,Modesto,modesto-ca
+US,IA,Des Moines,desmoines
+US,NY,Rochester,rochester
+US,WA,Tacoma,tacoma-wa
+US,CA,Fontana,fontana-ca
+US,CA,Oxnard,oxnard-ca
+US,CA,Moreno Valley,moreno-valley-ca
+CA,BC,Burnaby,burnaby-bc
+US,NC,Fayetteville,fayetteville-nc
+US,CA,Huntington Beach,huntington-beach-ca
+US,NY,Yonkers,yonkers-ny
+US,CA,Glendale,glendale-ca
+US,IL,Aurora,aurora-il
+US,AL,Montgomery,montgomery-al
+US,GA,Columbus,columbus-ga
+CA,SK,Saskatoon,saskatoon
+US,TX,Amarillo,amarillo-tx
+US,AR,Little Rock,littlerock
+US,OH,Akron,akron-oh
+US,LA,Shreveport,shreveport-la
+US,MI,Grand Rapids,grandrapids
+US,AL,Mobile,mobile-al
+US,UT,Salt Lake City,saltlakecity
+US,AL,Huntsville,huntsville
+US,FL,Tallahassee,tallahassee-fl
+US,NV,Sunrise Manor,sunrise-manor-nv
+US,TX,Grand Prairie,grand-prairie-tx
+US,KS,Overland Park,overland-park-ks
+CA,ON,Richmond Hill,richmond-hill-on
+US,TN,Knoxville,knoxville
+US,MA,Worcester,worcester-ma
+US,TX,Brownsville,brownsville-tx
+US,VA,Newport News,newport-news-va
+US,CA,Santa Clarita,santa-clarita-ca
+CA,ON,Barrie,barrie-on
+CA,BC,Richmond,richmond-bc
+US,RI,Providence,providence
+US,FL,Fort Lauderdale,fort-lauderdale-fl
+US,NV,Spring Valley,spring-valley-nv
+US,TN,Chattanooga,chattanooga-tn
+CA,SK,Regina,regina
+US,AZ,Tempe,tempe-az
+US,CA,Oceanside,oceanside-ca
+US,CA,Rancho Cucamonga,rancho-cucamonga-ca
+US,FL,Cape Coral,cape-coral-fl
+US,CA,Santa Rosa,santa-rosa-ca
+US,WA,Vancouver,vancouver-wa
+US,SD,Sioux Falls,sioux-falls
+US,AZ,Peoria,peoria-az
+US,CA,Ontario,ontario-ca
+US,MS,Jackson,jackson-ms
+US,CA,Elk Grove,elk-grove-ca
+US,MO,Springfield,springfield-mo
+CA,ON,Oakville,oakville-on
+US,FL,Port Saint Lucie,port-saint-lucie-fl
+US,OR,Salem,salem-or
+CA,ON,Burlington,burlington-on
+US,CA,Corona,corona-ca
+US,OR,Eugene,eugene-or
+US,TX,McKinney,mckinney-tx
+US,CO,Fort Collins,fort-collins-co
+US,CA,Lancaster,lancaster-ca
+US,NC,Cary,cary-nc
+US,CA,Palmdale,palmdale-ca
+US,CA,Hayward,hayward-ca
+CA,ON,Greater Sudbury,greater-sudbury-on
+US,CA,Salinas,salinas-ca
+US,TX,Frisco,frisco-tx
+US,MA,Springfield,springfield-ma
+US,TX,Pasadena,pasadena-tx
+US,VA,Alexandria,alexandria-va
+US,CA,Pomona,pomona-ca
+US,CO,Lakewood,lakewood-co
+US,CA,Sunnyvale,sunnyvale-ca
+CA,BC,Abbotsford,abbotsford-bc
+US,CA,Escondido,escondido-ca
+US,KS,Kansas City,kansas-city-ks
+US,FL,Hollywood,hollywood-fl
+US,TN,Clarksville,clarksville-tn
+US,CA,Torrance,torrance-ca
+US,IL,Rockford,rockford-il
+US,IL,Joliet,joliet-il
+US,NJ,Paterson,paterson-nj
+US,CT,Bridgeport,bridgeport-ct
+US,IL,Naperville,naperville-il
+US,ID,Boise,boise
+US,GA,Savannah,savannah-ga
+US,TX,Mesquite,mesquite-tx
+US,NY,Syracuse,syracuse
+CA,QC,Saguenay,saguenay-qc
+US,CA,Pasadena,pasadena-ca
+US,CA,Orange,orange-ca
+US,TX,Killeen,killeen-tx
+US,OH,Dayton,dayton-oh
+US,TX,McAllen,mcallen-tx
+CA,BC,Coquitlam,coquitlam-bc
+US,WA,Bellevue,bellevue-wa
+US,LA,Metairie,metairie-la
+US,FL,Miramar,miramar-fl
+US,VA,Hampton,hampton-va
+US,UT,West Valley City,west-valley-city-ut
+US,KS,Olathe,olathe-ks
+US,MI,Warren,warren-mi
+US,SC,Columbia,columbia-sc
+US,CO,Thornton,thornton-co
+US,TX,Carrollton,carrollton-tx
+US,TX,Midland,midland-tx
+US,SC,Charleston,charleston
+US,TX,Waco,waco-tx
+US,MI,Sterling Heights,sterling-heights-mi
+CA,ON,St. Catharines,saint-catharines-on
+US,TX,Denton,denton-tx
+US,IA,Cedar Rapids,cedar-rapids
+US,CT,New Haven,new-haven-ct
+US,CA,Roseville,roseville-ca
+US,FL,Gainesville,gainesville-fl
+US,CA,Visalia,visalia-ca
+US,FL,Coral Springs,coral-springs-fl
+CA,QC,Sherbrooke,sherbrooke-qc
+US,CA,Thousand Oaks,thousand-oaks-ca
+US,NJ,Elizabeth,elizabeth-nj
+US,CT,Stamford,stamford-ct
+US,CA,Concord,concord-ca
+US,AZ,Surprise,surprise-az
+US,LA,Lafayette,lafayette-la
+US,KS,Topeka,topeka-ks
+US,WA,Kent,kent-wa
+US,CA,Simi Valley,simi-valley-ca
+US,CA,East Los Angeles,east-los-angeles-ca
+US,TN,Murfreesboro,murfreesboro-tn
+CA,BC,Kelowna,kelowna-bc
+US,CT,Hartford,hartford-ct
+US,NY,Amherst,amherst-ny
+US,CA,Victorville,victorville-ca
+US,TX,Abilene,abilene-tx
+US,CA,Vallejo,vallejo-ca
+US,CA,Berkeley,berkeley-ca
+CA,ON,Cambridge,cambridge-on
+US,OK,Norman,norman-ok
+US,PA,Allentown,allentown-pa
+US,IN,Evansville,evansville
+US,MO,Columbia,columbia-mo
+US,TX,Odessa,odessa-tx
+US,ND,Fargo,fargo-nd
+US,TX,Beaumont,beaumont-tx
+US,MO,Independence,independence-mo
+US,MI,Ann Arbor,annarbor
+US,CA,El Monte,el-monte-ca
+US,GA,Athens,athens-ga
+US,IL,Springfield,springfield-il
+US,TX,Round Rock,round-rock-tx
+US,NC,Wilmington,wilmington
+CA,ON,Guelph,guelph-on
+US,CO,Arvada,arvada-co
+US,UT,Provo,provo-ut
+US,IL,Peoria,peoria-il
+US,MI,Lansing,lansing-mi
+US,CA,Downey,downey-ca
+CA,ON,Kingston,kingston-ca
+US,CA,Carlsbad,carlsbad-ca
+US,CA,Costa Mesa,costa-mesa-ca
+US,FL,Miami Gardens,miami-gardens-fl
+US,FL,Clearwater,clearwater-fl
+US,CA,Fairfield,fairfield-ca
+US,MN,Rochester,rochester-mn
+US,CA,Temecula,temecula-ca
+US,UT,West Jordan,west-jordan-ut
+US,CA,Inglewood,inglewood-ca
+US,TX,Richardson,richardson-tx
+US,MA,Lowell,lowell-ma
+US,OR,Gresham,gresham-or
+US,CA,Antioch,antioch-ca
+US,NC,High Point,high-point-nc
+US,MT,Billings,billings-mt
+US,NH,Manchester,manchester-nh
+US,CA,Murrieta,murrieta-ca
+US,CO,Centennial,centennial-co
+US,CA,Richmond,richmond-ca
+US,CO,Pueblo,pueblo-co
+US,TX,Pearland,pearland-tx
+US,CT,Waterbury,waterbury-ct
+US,CA,West Covina,west-covina-ca
+US,NV,Enterprise,enterprise-nv
+US,SC,North Charleston,north-charleston-sc
+US,WA,Everett,everett-wa
+US,TX,College Station,college-station-tx
+US,FL,Palm Bay,palm-bay-fl
+US,FL,Pompano Beach,pompano-beach-fl
+US,CO,Boulder,boulder-co
+US,FL,West Palm Beach,west-palm-beach-fl
+US,OK,Broken Arrow,broken-arrow-ok
+US,CA,Daly City,daly-city-ca
+CA,NS,Sydney,sydney-ns
+US,GA,Sandy Springs,sandy-springs-ga
+US,CA,Burbank,burbank-ca
+US,WI,Green Bay,greenbay
+US,CA,Santa Maria,santa-maria-ca
+US,TX,Wichita Falls,wichita-falls-tx
+US,FL,Lakeland,lakeland-fl
+US,CA,Clovis,clovis-ca
+US,TX,Lewisville,lewisville-tx
+US,TX,Tyler,tyler-tx
+US,CA,El Cajon,el-cajon-ca
+US,CA,San Mateo,san-mateo-ca
+US,FL,Brandon,brandon-fl
+US,CA,Rialto,rialto-ca
+US,IA,Davenport,davenport-ia
+US,NJ,Edison,edison-nj
+US,OR,Hillsboro,hillsboro-or
+CA,ON,Milton,milton-on
+CA,BC,Delta,delta-bc
+US,NM,Las Cruces,las-cruces-nm
+US,IN,South Bend,south-bend-in
+US,CA,Vista,vista-ca
+US,CO,Greeley,greeley-co
+US,FL,Davie,davie-fl
+US,TX,San Angelo,san-angelo-tx
+US,WA,Renton,renton-wa
+US,VA,Roanoke,roanoke-va
+US,WI,Kenosha,kenosha-wi
+US,MI,Clinton Township,clinton-township-mi
+US,MD,Columbia,columbia-md
+US,PA,Erie,erie-pa
+CA,ON,Thunder Bay,thunder-bay-on
+CA,NL,St. John's,st-johns
+US,FL,Spring Hill,spring-hill-fl
+US,NY,Albany,albany-ny
+US,CA,Compton,compton-ca
+US,AL,Tuscaloosa,tuscaloosa-al
+US,TX,League City,league-city-tx
+US,MI,Flint,flint-mi
+US,TX,Allen,allen-tx
+CA,ON,Waterloo,waterloo-on
+US,CA,Mission Viejo,mission-viejo-ca
+US,CA,Vacaville,vacaville-ca
+US,CA,Ventura,ventura-ca
+US,CO,Highlands Ranch,highlands-ranch-co
+US,OK,Lawton,lawton-ok
+US,OR,Beaverton,beaverton-or
+US,MA,Brockton,brockton-ma
+US,MI,Dearborn,dearborn-mi
+US,WA,Federal Way,federal-way-wa
+US,MO,Lee's Summit,lees-summit-mo
+US,MA,New Bedford,new-bedford-ma
+US,WA,Spokane Valley,spokane-valley-wa
+CA,QC,Terrebonne,terrebonne-qc
+US,MI,Livonia,livonia-mi
+US,GA,Roswell,roswell-ga
+US,UT,Orem,orem-ut
+US,AZ,Yuma,yuma-az
+US,KS,Lawrence,lawrence-ks
+US,TX,The Woodlands,the-woodlands-tx
+US,WA,Yakima,yakima-wa
+US,MA,Quincy,quincy-ma
+US,CA,Hesperia,hesperia-ca
+US,CA,Carson,carson-ca
+US,FL,Boca Raton,boca-raton-fl
+US,CA,Santa Monica,santa-monica-ca
+US,CA,San Marcos,san-marcos-ca
+US,MA,Lynn,lynn-ma
+US,FL,Miami Beach,miami-beach-fl
+US,CA,Westminster,westminster-ca
+US,CO,Longmont,longmont-co
+US,CA,Santa Barbara,santa-barbara-ca
+US,CA,Redding,redding-ca
+US,GA,Macon,macon-ga
+US,ID,Meridian,meridian-id
+US,CA,San Leandro,san-leandro-ca
+US,NC,Greenville,greenville-nc
+US,CA,Chico,chico-ca
+CA,ON,Ajax,ajax-on
+US,OK,Edmond,edmond
+US,ID,Nampa,nampa-id
+US,AR,Fort Smith,fort-smith-ar
+US,NH,Nashua,nashua-nh
+CA,NB,Saint John,saint-john-nb
+CA,ON,Brantford,brantford-on
+US,NM,Rio Rancho,rio-rancho-nm
+US,OR,Bend,bend-or
+US,MN,Bloomington,bloomington-mn
+US,MD,Germantown,germantown-md
+US,MN,Duluth,duluth
+US,UT,Ogden,ogden
+CA,BC,Nanaimo,nanaimo
+US,AR,Fayetteville,fayetteville-ar
+US,IA,Sioux City,sioux-city-ia
+CA,ON,Niagara Falls,niagara-falls-on
+US,RI,Warwick,warwick-ri
+US,SC,Mount Pleasant,mount-pleasant-sc
+US,OR,Medford,medford-or
+US,AR,Springdale,springdale-ar
+CA,BC,Chilliwack,chilliwack-bc
+CA,QC,Repentigny,repentigny-qc
+US,LA,Lake Charles,lake-charles-la
+CA,AB,Fort McMurray,fort-mcmurray-ab
+CA,ON,Peterborough,peterborough-on
+US,GA,Albany,albany-ga
+US,IA,Iowa City,iowa-city-ia
+US,WI,Appleton,appleton
+US,FL,Fort Myers,fort-myers-fl
+CA,AB,Red Deer,red-deer-ab
+US,SD,Rapid City,rapid-city-sd
+US,IL,Decatur,decatur-il
+US,UT,Saint George,saint-george-ut
+CA,ON,Sarnia,sarnia-on
+US,DE,Wilmington,wilmington-de
+US,MS,Gulfport,gulfport-ms
+US,RI,Pawtucket,pawtucket-ri
+US,MD,Silver Spring,silver-spring-md
+US,ND,Bismarck,bismarck-nd
+US,MT,Missoula,missoula-mt
+CA,AB,Lethbridge,lethbridge-ab
+US,AZ,Flagstaff,flagstaff-az
+CA,BC,Maple Ridge,maple-ridge-bc
+CA,QC,Brossard,brossard-qc
+CA,BC,Kamloops,kamloops-bc
+US,AL,Dothan,dothan-al
+US,TN,Jackson,jackson-tn
+US,ME,Portland,portland-me
+CA,BC,White Rock,white-rock-bc
+CA,ON,Sault Ste. Marie,sault-sainte-marie-on
+US,TN,Johnson City,johnson-city-tn
+CA,BC,Prince George,prince-george-bc
+US,SC,Greenville,greenville
+US,KY,Bowling Green,bowling-green-ky
+US,WY,Cheyenne,cheyenne-wy
+CA,AB,Medicine Hat,medicine-hat-ab
+US,CO,Grand Junction,grand-junction-co
+US,WY,Casper,casper-wy
+US,MT,Great Falls,great-falls-mt
+CA,QC,Drummondville,drummondville-qc
+US,ID,Idaho Falls,idaho-falls-id
+CA,AB,St. Albert,saint-albert-ab
+US,ND,Grand Forks,grand-forks-nd
+US,NE,Bellevue,bellevue-ne
+CA,ON,Aurora,aurora-on
+CA,AB,Sherwood Park,sherwood-park-ab
+CA,QC,Jonquière,jonquiere-qc
+CA,QC,Granby,granby-qc
+US,AZ,Lake Havasu City,lake-havasu-city-az
+US,FL,Pensacola,pensacola
+US,MS,Southaven,southaven-ms
+US,VA,Harrisonburg,harrisonburg-va
+CA,NB,Fredericton,fredericton-nb
+US,FL,The Villages,villages_florida
+US,NE,Grand Island,grand-island-ne
+CA,ON,North Bay,north-bay-on
+CA,ON,Welland,welland-on
+US,WV,Charleston,charleston-wv
+US,LA,Monroe,monroe-la
+CA,ON,Belleville,belleville-on
+US,ND,Minot,minot-nd
+CA,ON,Cornwall,cornwall-on
+US,WV,Huntington,huntington-wv
+US,NM,Roswell,roswell-nm
+US,LA,Alexandria,alexandria-la
+US,KS,Salina,salina-ks
+US,HI,Pearl City,pearl-city-hi
+US,ID,Twin Falls,twin-falls-id
+CA,BC,Vernon,vernon-bc
+CA,QC,Blainville,blainville-qc
+US,PA,Altoona,altoona-pa
+CA,ON,Chatham,chatham-on
+US,GA,Augusta,augusta
+US,MT,Bozeman,bozeman-mt
+US,HI,Hilo,hilo-hi
+CA,ON,Timmins,timmins-on
+US,NM,Farmington,farmington-nm
+CA,QC,Châteauguay,chateauguay-qc
+US,NH,Concord,concord-nh
+US,VT,Burlington,burlington-vt
+CA,QC,Rimouski,rimouski-qc
+CA,AB,Grande Prairie,grande-prairie-ab
+US,MN,Mankato,mankato
+US,IL,Quincy,quincy-il
+CA,ON,Woodstock,woodstock-on
+US,MS,Meridian,meridian-ms
+US,NM,Clovis,clovis-nm
+US,MO,Cape Girardeau,cape-girardeau-mo
+US,WI,Wausau,wausau-wi
+CA,QC,Boucherville,boucherville-qc
+US,FL,Panama City,panama-city-fl
+CA,QC,Shawinigan,shawinigan-qc
+CA,BC,Penticton,penticton-bc
+US,DE,Dover,dover-de
+US,TX,Lufkin,lufkin-tx
+US,ME,Lewiston,lewiston-me
+US,TX,Del Rio,del-rio-tx
+CA,AB,Spruce Grove,spruce-grove-ab
+CA,ON,St. Thomas,saint-thomas-on
+US,MS,Tupelo,tupelo-ms
+CA,SK,Prince Albert,prince-albert-sk
+CA,QC,Joliette,joliette-qc
+CA,QC,Mirabel,mirabel-qc
+CA,QC,Mascouche,mascouche-qc
+CA,QC,Victoriaville,victoriaville-qc
+US,MT,Butte,butte-mt
+US,DE,Newark,newark-de
+US,WA,Wenatchee,wenatchee
+CA,BC,Campbell River,campbell-river-bc
+CA,ON,Leamington,leamington-on
+CA,BC,Courtenay,courtenay-bc
+US,AK,Juneau,juneau-ak
+US,WY,Gillette,gillette-wy
+US,ID,Lewiston,lewiston-id
+US,ME,Bangor,bangor
+US,AK,Fairbanks,fairbanks-ak
+CA,SK,Moose Jaw,moose-jaw-sk
+US,WY,Laramie,laramie-wy
+US,MS,Greenville,greenville-ms
+US,SC,Myrtle Beach,myrtle-beach-sc
+US,WV,Parkersburg,parkersburg-wv
+CA,ON,Orangeville,orangeville-on
+US,WV,Morgantown,morgantown-wv
+CA,ON,Stratford,stratford-on
+CA,ON,Orillia,orillia-on
+CA,QC,Alma,alma-qc
+US,PA,Williamsport,williamsport-pa
+CA,BC,West Kelowna,west-kelowna-bc
+US,SD,Aberdeen,aberdeen-sd
+US,KS,Dodge City,dodge-city-ks
+US,CA,Eureka,eureka-ca
+US,ND,Williston,williston-nd
+CA,QC,Boisbriand,boisbriand-qc
+US,HI,Kahului,kahului-hi
+CA,MB,Brandon,brandon-mb
+US,FL,Key West,key-west-fl
+CA,QC,Val-d'Or,val-dor-qc
+CA,NL,Mount Pearl,mount-pearl-nl
+US,NE,North Platte,north-platte-ne
+US,WY,Rock Springs,rock-springs-wy
+US,ND,Dickinson,dickinson-nd
+US,SD,Brookings,brookings-sd
+CA,YT,Whitehorse,whitehorse-yt
+US,NM,Gallup,gallup-nm
+CA,QC,Sept-Îles,sept-iles-qc
+US,MT,Kalispell,kalispell-mt
+CA,NS,Lower Sackville,lower-sackville-ns
+US,MI,Marquette,marquette-mi
+US,KS,Hays,hays-ks
+US,KS,Pittsburg,pittsburg-ks
+US,DE,Middletown,middletown-de
+US,NV,Elko,elko-nv
+US,MO,Rolla,rolla-mo
+US,MN,Willmar,willmar-mn
+CA,BC,Terrace,terrace-bc
+CA,SK,North Battleford,north-battleford-sk
+CA,NL,Corner Brook,corner-brook-nl
+CA,BC,Cranbrook,cranbrook-bc
+CA,NB,Dieppe,dieppe-nb
+US,OK,McAlester,mcalester-ok
+US,WY,Sheridan,sheridan-wy
+CA,BC,Fort St. John,fort-saint-john-bc
+US,OR,Hermiston,hermiston-or
+CA,NL,Conception Bay South,conception-bay-south-nl
+US,VT,Colchester,colchester-vt
+US,AZ,Douglas,douglas-az
+CA,ON,Petawawa,petawawa-on
+CA,NT,Yellowknife,yellowknife-nt
+CA,SK,Yorkton,yorkton-sk
+US,ND,Jamestown,jamestown-nd
+US,CA,Susanville,susanville-ca
+US,MI,Traverse City,traverse-city-mi
+CA,ON,Kenora,kenora-on
+US,IL,Mount Vernon,mount-vernon-il
+CA,QC,Gaspé,gaspe-qc
+CA,PE,Summerside,summerside-pe
+US,NE,Scottsbluff,scottsbluff-ne
+CA,SK,Swift Current,swift-current-sk
+US,MN,Bemidji,bemidji-mn
+CA,BC,Williams Lake,williams-lake-bc
+US,CO,Sterling,sterling-co
+US,WI,Chippewa Falls,chippewa-falls-wi
+US,SD,Pierre,pierre-sd
+US,NM,Las Vegas,las-vegas-nm
+US,MN,Brainerd,brainerd-mn
+US,IN,Connersville,connersville
+US,OK,Woodward,woodward-ok
+CA,MB,Portage la Prairie,portage-la-prairie-mb
+CA,NB,Bathurst,bathurst-nb
+CA,ON,Elliot Lake,elliot-lake-on
+CA,MB,Thompson,thompson-mb
+US,CO,Steamboat Springs,steamboat-springs-co
+US,AR,Mountain Home,mountain-home-ar
+US,OK,Guymon,guymon-ok
+US,MO,Maryville,maryville-mo
+US,GA,Douglas,douglas-ga
+CA,AB,Cold Lake,cold-lake-ab
+US,AR,Camden,camden-ar
+US,IA,Spencer,spencer-ia
+US,UT,Vernal,vernal-ut
+US,WY,Riverton,riverton-wy
+US,AZ,Show Low,show-low-az
+US,HI,Kapa‘a,kapaa-hi
+US,MO,Kennett,kennett-mo
+CA,NL,Labrador City,labrador-city-nl
+US,MI,Alpena,alpena-mi
+US,NM,Silver City,silver-city-nm
+CA,AB,Hinton,hinton-ab
+US,MT,Havre,havre-mt
+US,CO,Alamosa,alamosa-co
+US,WY,Cody,cody-wy
+US,OR,Baker City,baker-city-or
+CA,BC,Trail,trail-bc
+US,AZ,Safford,safford-az
+US,WI,Tomah,tomah-wi
+CA,ON,Kapuskasing,kapuskasing-on
+US,ME,Presque Isle,presque-isle-me
+US,WY,Rawlins,rawlins-wy
+US,AK,Sitka,sitka-ak
+US,MT,Miles City,miles-city-mt
+CA,AB,Whitecourt,whitecourt-ab
+CA,MB,Dauphin,dauphin-mb
+US,AK,Ketchikan,ketchikan-ak
+CA,ON,Dryden,dryden-on
+US,CO,Trinidad,trinidad-co
+CA,ON,Fort Frances,fort-frances-on
+US,NV,Winnemucca,winnemucca-nv
+US,AR,Newport,newport-ar
+CA,AB,Slave Lake,slave-lake-ab
+US,UT,Richfield,richfield-ut
+US,IA,Clear Lake,clear-lake-ia
+CA,QC,Chibougamau,chibougamau-qc
+US,CO,Lamar,lamar-co
+CA,NS,Yarmouth,yarmouth-ns
+US,TX,Crystal City,crystal-city-tx
+US,AZ,Page,page-az
+US,ND,Devils Lake,devils-lake-nd
+US,CA,Fort Bragg,fort-bragg-ca
+CA,QC,La Sarre,la-sarre-qc
+US,TX,Cuero,cuero-tx
+US,OK,Idabel,idabel-ok
+US,NY,Suffolk County,suffolkcounty
+CA,NU,Iqaluit,iqaluit-nu
+US,WI,Lancaster,lancaster_wisconsin
+CA,NT,Inuvik,inuvik-nt
+CA,NT,Hay River,hay-river-nt
+CA,NU,Rankin Inlet,rankin-inlet-nu
+CA,PE,Cornwall,cornwall-pe
+US,WI,Denmark,denmark_wisconsin
+US,OH,Wheeling,westwheeling
+CA,NU,Pangnirtung,pangnirtung-nu
+CA,YT,Dawson City,dawson-city-yt
+CA,NU,Kugluktuk,kugluktuk-nu
+CA,YT,Haines Junction,haines-junction-yt
