@@ -21,6 +21,7 @@ class SweepTests(unittest.IsolatedAsyncioTestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.enterContext(patch.object(database, 'DB_PATH', str(Path(temp.name)/'test.db')))
+        self.enterContext(patch.multiple(Config, FACEBOOK_NORTH_AMERICA_PILOT_USD=0, FACEBOOK_NORTH_AMERICA_EXTRA_USD=0))
 
     def test_geography_and_priority(self):
         cities, by_slug = sweep.catalogue()
