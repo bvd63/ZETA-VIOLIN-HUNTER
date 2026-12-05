@@ -87,6 +87,39 @@ def mark(conn, channel, url, city, stamp):
         (channel, url, city.country, city.region, city.name, stamp))
 
 
+def pilot_capacity(conn, account, now):
+    """Use the verified billing cycle for an explicitly funded, one-time pilot."""
+    try:
+        start = datetime.fromisoformat(account['usage_cycle']['startAt'].replace('Z','+00:00'))
+        checked = account['checked']
+        end = datetime.fromisoformat(account['usage_cycle']['endAt'].replace('Z','+00:00'))
+        if (start.tzinfo is None or end.tzinfo is None or not start.timestamp() <= checked <= now < end.timestamp()
+                or (end-start).total_seconds() > 32*86400 or now-checked >= 12*3600):
+            return 0
+        ceiling, usage = account['account_usage_ceiling_usd'], account['usage_usd']
+        if any(type(x) not in (int,float) or not math.isfinite(x) or x < 0 for x in (ceiling,usage)):
+            return 0
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return 0
+    # A previous-cycle reservation is still kept in the full ledger. Include
+    # a seven-day overlap for delayed settlement and newly posted monetary events
+    # of ANY age. Confirmed costs preceding the meter are already in its usage.
+    micro = conn.execute("""SELECT coalesce(sum(coalesce(c.cost,j.cap)),0) FROM apify_jobs j
+        LEFT JOIN apify_verified_costs c ON c.run_id=j.run_id
+        LEFT JOIN apify_cost_changes d ON d.run_id=j.run_id
+        WHERE j.created>=? OR (c.run_id IS NULL AND j.created>=?)
+        OR (c.run_id IS NOT NULL AND coalesce(d.changed,c.checked,?)>=?)""",
+        (checked, start.timestamp()-7*86400, checked, checked)).fetchone()[0]
+    # Keep three days of scheduled Facebook work available. The broader
+    # full-cycle forecast still applies to every unapproved automatic extension.
+    daily = Config.RUNS_PER_DAY * (Config.APIFY_DISCOVERY_CAP_USD + Config.APIFY_DETAILS_CAP_USD
+                                   + (Config.APIFY_REGIONAL_CAP_USD if Config.APIFY_REGIONAL_ENABLED else 0))
+    if Config.APIFY_LEBONCOIN_ENABLED:
+        from scrapers.apify_leboncoin import CAP as leboncoin_cap
+        daily += Config.RUNS_PER_DAY * leboncoin_cap
+    return ceiling - usage - micro/1_000_000 - 3*daily
+
+
 def reserve_batch(conn, targets, cursor, now, report=None):
     from resource_monitor import apify_auxiliary_capacity
     # Respect real account credit and existing provider reservations. Interrupted
@@ -135,6 +168,10 @@ def reserve_batch(conn, targets, cursor, now, report=None):
         reserved = conn.execute('''SELECT coalesce(sum(coalesce(c.cost,j.cap)),0) FROM apify_jobs j
             LEFT JOIN apify_verified_costs c ON c.run_id=j.run_id
             WHERE phase=? AND created>=?''', (PHASE, now-31*86400)).fetchone()[0]
+        if pilot_slot:
+            ceiling_room = pilot_capacity(conn, account, now)
+            if report is not None:
+                report.update(pilot_usable_usd=round(ceiling_room,4), account_ceiling_usd=ceiling)
         if ceiling_room < CAP_PER_BATCH or not pilot_slot and allowance - reserved/1_000_000 < CAP_PER_BATCH:
             return None, 'national allowance or provider ceiling reached'
     rid = uuid.uuid4().hex

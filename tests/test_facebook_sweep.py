@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import time
+from datetime import datetime, timezone, timedelta
 import unittest
 from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlsplit
@@ -76,7 +77,11 @@ class SweepTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(sweep.reserve_batch(conn,sweep.batch(1),1,time.time())[0])
 
     def test_one_time_pilot_stops_after_thirteen_batches(self):
-        write('apify:account',{'account_usage_ceiling_usd':25,'included_monthly_usd':5,'usage_usd':1})
+        now = datetime.now(timezone.utc)
+        account = {'account_usage_ceiling_usd':5,'included_monthly_usd':5,'usage_usd':.07,
+                   'usage_cycle':{'startAt':(now-timedelta(hours=6)).isoformat(),'endAt':(now+timedelta(days=30)).isoformat()},
+                   'checked':now.timestamp()-120}
+        write('apify:account',account)
         with patch('resource_monitor.apify_auxiliary_capacity',return_value={'account_headroom_usd':-1}), patch.object(
                 Config,'FACEBOOK_NORTH_AMERICA_PILOT_USD',3.90), patch.object(Config,'FACEBOOK_NORTH_AMERICA_EXTRA_USD',0):
             for i in range(14):
@@ -88,6 +93,21 @@ class SweepTests(unittest.IsolatedAsyncioTestCase):
                     conn.commit()
             with store() as conn:
                 self.assertEqual(conn.execute("SELECT sum(cap) FROM apify_jobs").fetchone()[0],3900000)
+
+    def test_pilot_respects_provider_exposure_without_rebilling_old_cycles(self):
+        now = datetime.now(timezone.utc)
+        account = {'account_usage_ceiling_usd':5,'usage_usd':.1,'checked':now.timestamp()-120,
+                   'usage_cycle':{'startAt':(now-timedelta(hours=6)).isoformat(),'endAt':(now+timedelta(days=30)).isoformat()}}
+        with store() as conn:
+            sweep.tables(conn)
+            before = sweep.pilot_capacity(conn,account,now.timestamp())
+            conn.execute('INSERT INTO apify_jobs(id,cap,created) VALUES ("old",3300000,?)', (now.timestamp()-40*86400,))
+            self.assertEqual(sweep.pilot_capacity(conn,account,now.timestamp()), before)
+            conn.execute('INSERT INTO apify_jobs(id,cap,created) VALUES ("current",300000,?)', (now.timestamp()-3600,))
+            self.assertAlmostEqual(sweep.pilot_capacity(conn,account,now.timestamp()), before-.30)
+            self.assertLess(sweep.pilot_capacity(conn,dict(account,usage_usd=4.8),now.timestamp()),0)
+            self.assertEqual(sweep.pilot_capacity(conn,dict(account,usage_cycle={}),now.timestamp()),0)
+            self.assertEqual(conn.execute('SELECT count(*) FROM apify_jobs').fetchone()[0],2)
 
     async def test_native_transport_queue_availability_and_attribution(self):
         requests = []
