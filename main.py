@@ -1138,7 +1138,10 @@ async def main():
     from facebook_sweep import tick as facebook_sweep_tick, INTERVAL_MINUTES
     scheduler.add_job(facebook_sweep_tick, "interval", minutes=(1 if Config.FACEBOOK_NORTH_AMERICA_PILOT_USD > 0 else INTERVAL_MINUTES), id="facebook-north-america",
                       max_instances=1, coalesce=True, misfire_grace_time=60)
+    # Detail verification owns the search lock for up to 25 seconds. Keep its
+    # minute out of phase with delivery, which skips a tick when that lock is busy.
     scheduler.add_job(facebook_verification_tick, "interval", minutes=1, id="facebook-national-details",
+                      start_date=datetime.now(scheduler.timezone) + timedelta(seconds=30),
                       max_instances=1, coalesce=True, misfire_grace_time=30)
     scheduler.add_job(resource_tick, "interval", hours=1, id="resource-monitor", max_instances=1, coalesce=True)
     from operations import backup_tick
