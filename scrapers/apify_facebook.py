@@ -60,6 +60,22 @@ def _price_amount(value: object):
     return None
 
 
+def listing_price_label(price, amount):
+    if amount is None:
+        return 'N/A'
+    code = _text(price.get('currency') or price.get('currencyCode')).strip().upper()
+    if not code:
+        formatted = _text(price.get('formatted_amount') or price.get('formattedAmount')).strip()
+        for prefix, currency in (('CA$', 'CAD'), ('C$', 'CAD'), ('US$', 'USD'), ('A$', 'AUD'),
+                                 ('€', 'EUR'), ('£', 'GBP')):
+            if formatted.startswith(prefix):
+                code = currency
+                break
+        if not code and formatted:
+            return formatted
+    return f'{amount} {code or "USD"}'
+
+
 def normalize(row: dict) -> dict:
     """Accept only actual public Facebook item URLs; support both observed schemas."""
     if not isinstance(row, dict) or row.get("error"):
@@ -109,7 +125,7 @@ def normalize(row: dict) -> dict:
     return {
         "id": BaseScraper()._make_id("facebook_marketplace", item_id),
         "platform": "Facebook Marketplace", "title": title,
-        "price": f"{amount} {price.get('currency', 'USD')}" if amount is not None else "N/A",
+        "price": listing_price_label(price, amount),
         "location": location or "Unknown", "url": f"https://www.facebook.com/marketplace/item/{item_id}/",
         "description": (_text(row.get('description')) or _text(row.get('redacted_description')) or _text(
             row.get('moreDetails', {}).get('redacted_description') if isinstance(row.get('moreDetails'), dict) else '')),

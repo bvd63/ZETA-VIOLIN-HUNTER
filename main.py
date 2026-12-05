@@ -170,6 +170,9 @@ async def _verify_search_hits(candidates: list, db: Database, http: httpx.AsyncC
         return []
 
     async def check(listing: dict):
+        if queue_namespace == 'search:Facebook North America':
+            from facebook_sweep import refresh_card_for_verification
+            refresh_card_for_verification(listing, db.conn)
         review = source_review_hold(listing.get('url',''))
         if review:
             return listing, ('review_hold', review)
@@ -682,8 +685,9 @@ async def native_mail_tick() -> None:
 
 
 async def facebook_verification_tick() -> None:
-    from facebook_sweep import NS
+    from facebook_sweep import NS, recover_previously_unverified_cards
     if Config.FACEBOOK_NORTH_AMERICA_ENABLED:
+        recover_previously_unverified_cards()
         await verify_background_candidates(NS, 'fb:sweep:verification')
 
 

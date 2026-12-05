@@ -186,6 +186,75 @@ def reserve_batch(conn, targets, cursor, now, report=None):
     return rid, ''
 
 
+def native_identity(candidate, detail, now):
+    from filters import classify, has_primary_identity
+    from scrapers.apify_facebook import available, unavailable
+    stamp = candidate.get('apify_observed_since')
+    identifier = item_id(candidate.get('url'))
+    if (not identifier or candidate.get('provider') != 'apify' or type(stamp) not in (int,float)
+            or not now-Config.APIFY_DETAIL_TTL_HOURS*3600 <= stamp <= now or not available(candidate)
+            or classify(candidate) or not has_primary_identity(candidate)):
+        return False
+    if detail and (item_id(detail.get('url')) != identifier or unavailable(detail)
+                   or classify(detail) in ('noise','other_brand','intent','new_stock')):
+        return False
+    return True
+
+
+def card_candidate(item, detail, now):
+    candidate = {**item, 'source':'search', '_query_identity_unverified':True, '_facebook_unverified_details':True}
+    if native_identity(item, detail, now):
+        from keywords import is_low_interest
+        candidate.update(_query_identity_unverified=False, _direct_item_candidate=True, _discovery_priority=2 if is_low_interest(item) else 0,
+                         _national_native_identity_at=item['apify_observed_since'])
+    return candidate
+
+
+def refresh_card_for_verification(listing, conn):
+    """Use only the current, ID-bound native card to establish instrument identity."""
+    identifier = item_id(listing.get('url'))
+    if not identifier:
+        return
+    url = f'https://www.facebook.com/marketplace/item/{identifier}/'
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='apify_items'").fetchone():
+        return
+    row = conn.execute('SELECT candidate,details FROM apify_items WHERE url=?',(url,)).fetchone()
+    if row:
+        item, detail = json.loads(row[0]), json.loads(row[1]) if row[1] else {}
+        if item.get('url') == url and native_identity(item, detail, time.time()):
+            listing.update(card_candidate(item, detail, time.time()))
+            return
+    listing['_query_identity_unverified'] = True
+    listing.pop('_national_native_identity_at',None)
+
+
+def recover_previously_unverified_cards():
+    """Revisit eligible pilot cards held under the previous identity rule, once."""
+    from provider_state import store
+    key = 'fb:sweep:native-identity-recovery:1'
+    if read(key,False):
+        return
+    now = time.time()
+    with store() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        if conn.execute('SELECT 1 FROM provider_state WHERE key=?',(key,)).fetchone():
+            return
+        names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if {'apify_items','discovery_queue'} <= names:
+            rows = conn.execute("""SELECT q.key,i.candidate,i.details FROM discovery_queue q JOIN apify_items i
+                ON i.url=json_extract(q.payload,'$.url') WHERE q.namespace=?
+                AND json_extract(q.payload,'$._query_identity_unverified')=1
+                AND json_extract(i.candidate,'$.apify_observed_since')>=?""",(NS,now-Config.APIFY_DETAIL_TTL_HOURS*3600)).fetchall()
+            for queue_key, raw, detail in rows:
+                item = json.loads(raw)
+                candidate = card_candidate(item, json.loads(detail) if detail else {}, now)
+                if candidate.get('_national_native_identity_at'):
+                    conn.execute('UPDATE discovery_queue SET payload=?,priority=?,next_attempt=min(next_attempt,?) WHERE namespace=? AND key=?',
+                                 (json.dumps(candidate),candidate['_discovery_priority'],now,NS,queue_key))
+        conn.execute('INSERT INTO provider_state VALUES (?,?)',(key,'true'))
+        conn.commit()
+
+
 def consume_native(conn, reservation, observed, report, outcome):
     # The stock writes, queue, evidence and done flag commit together in _consume.
     for url, stats in report['targets'].items():
@@ -210,8 +279,7 @@ def consume_native(conn, reservation, observed, report, outcome):
         item = json.loads(row[0])
         if unavailable(item) or row[1] and unavailable(json.loads(row[1])):
             continue
-        candidates.append({**item, 'source':'search', '_query_identity_unverified':True,
-                           '_facebook_unverified_details':True})
+        candidates.append(card_candidate(item, json.loads(row[1]) if row[1] else {}, time.time()))
     DiscoveryQueue.ensure_schema(conn)
     DiscoveryQueue.stage(conn, NS, candidates)
     row = conn.execute('SELECT batch FROM facebook_sweep_receipts WHERE reservation=?',(reservation,)).fetchone()

@@ -144,6 +144,45 @@ class SweepTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((receipt['targets_with_seller_state'],receipt['targets_with_items'],receipt['seller_states']),
                              (1,1,['KY']))
 
+    async def test_gatineau_native_identity_with_unreadable_detail_reaches_normal_outbox(self):
+        import main
+        from database import Database
+        from scrapers.apify_facebook import normalize
+        url = 'https://www.facebook.com/marketplace/item/1410407240989800/'
+        raw = {'listingUrl':url,'marketplace_listing_title':'Zeta violin 5 strings violon Midi',
+               'listing_price':{'amount':'4000.00','formatted_amount':'CA$4,000'},
+               'is_live':True,'is_sold':False,'is_pending':False,'is_hidden':False}
+        item = {**normalize(raw), 'apify_observed_since':time.time()-30}
+        old = {**item,'source':'search','_query_identity_unverified':True}
+        with store() as conn:
+            conn.execute('INSERT INTO apify_items(url,candidate) VALUES (?,?)',(url,json.dumps(item)))
+            conn.commit()
+        with DiscoveryQueue(sweep.NS) as queue:
+            queue.put([old])
+            queue.conn.execute('UPDATE discovery_queue SET next_attempt=?',(time.time()+3600,))
+            queue.conn.commit()
+        sweep.recover_previously_unverified_cards()
+        with DiscoveryQueue(sweep.NS) as queue:
+            selected = queue.claim(4)
+            self.assertEqual(len(selected),1)
+        db = Database()
+        try:
+            with patch.object(main,'verify_offer',return_value=('unknown','HTTP 400')):
+                ready = await main._verify_search_hits(selected,db,None,{},sweep.NS)
+            self.assertEqual([x['verification'] for x in ready],['unknown'])
+            self.assertTrue(ready[0]['_direct_item_candidate'])
+            self.assertEqual(ready[0]['price'],'4000.00 CAD')
+            self.assertFalse(sweep.native_identity(dict(item,apify_is_pending=True),{},time.time()))
+            self.assertFalse(sweep.native_identity(item,dict(item,apify_is_sold=True),time.time()))
+            self.assertFalse(sweep.native_identity(item,dict(item,url=url.replace('1410407240989800','8')),time.time()))
+            self.assertFalse(sweep.native_identity(dict(item,title='JLP folding chessboard'),{},time.time()))
+            self.assertFalse(sweep.native_identity(item,{},time.time()+Config.APIFY_DETAIL_TTL_HOURS*3600+60))
+            weak={'url':url.replace('1410407240989800','77'),'title':item['title'],'source':'search'}
+            sweep.refresh_card_for_verification(weak,db.conn)
+            self.assertTrue(weak['_query_identity_unverified'])
+        finally:
+            db.close()
+
     async def test_index_keeps_place_and_requires_item_urls(self):
         url = 'https://www.facebook.com/marketplace/item/888/'
         rows = [{'url':url,'title':'Zeta JV5'}, {'url':'https://www.facebook.com/groups/123','title':'Zeta'}]
