@@ -76,6 +76,8 @@ def tables(conn):
         channel TEXT, url TEXT, country TEXT, region TEXT, city TEXT, attempted REAL,
         returned REAL, item_count INTEGER, locations TEXT, outcome TEXT,
         PRIMARY KEY(channel,url))''')
+    conn.execute("""CREATE TABLE IF NOT EXISTS facebook_sweep_receipts (
+        reservation TEXT PRIMARY KEY, batch INTEGER, result TEXT)""")
 
 
 def mark(conn, channel, url, city, stamp):
@@ -120,17 +122,25 @@ def reserve_batch(conn, targets, cursor, now, report=None):
         # The account ceiling bounds what a request may use; it never grants spending by itself.
         allowance = Config.FACEBOOK_NORTH_AMERICA_EXTRA_USD
         ceiling = account.get('account_usage_ceiling_usd')
-        if not math.isfinite(allowance) or allowance <= 0 or type(ceiling) not in (int, float) or not math.isfinite(ceiling):
+        pilot = Config.FACEBOOK_NORTH_AMERICA_PILOT_USD
+        # The first 13 batches include one centre in each jurisdiction. Advancing
+        # the same durable cursor at reservation time also spends that pilot slot
+        # when the response to a paid POST is lost. No calendar reset renews it.
+        pilot_slot = (math.isfinite(pilot) and cursor < 13 and
+                      (cursor+1)*round(CAP_PER_BATCH*1_000_000) <= round(max(0, min(pilot, 3.90))*1_000_000))
+        if (not pilot_slot and (not math.isfinite(allowance) or allowance <= 0)
+                or type(ceiling) not in (int, float) or not math.isfinite(ceiling)):
             return None, 'insufficient verified surplus'
         ceiling_room = included_room + ceiling - account['included_monthly_usd']
         reserved = conn.execute('''SELECT coalesce(sum(coalesce(c.cost,j.cap)),0) FROM apify_jobs j
             LEFT JOIN apify_verified_costs c ON c.run_id=j.run_id
             WHERE phase=? AND created>=?''', (PHASE, now-31*86400)).fetchone()[0]
-        if min(ceiling_room, allowance - reserved / 1_000_000) < CAP_PER_BATCH:
+        if ceiling_room < CAP_PER_BATCH or not pilot_slot and allowance - reserved/1_000_000 < CAP_PER_BATCH:
             return None, 'national allowance or provider ceiling reached'
     rid = uuid.uuid4().hex
     conn.execute('INSERT INTO apify_jobs (id,phase,created,cap,period) VALUES (?,?,?,?,?)',
                  (rid, PHASE, now, round(CAP_PER_BATCH*1_000_000), period))
+    conn.execute('INSERT INTO facebook_sweep_receipts(reservation,batch) VALUES (?,?)',(rid,cursor))
     conn.executemany('INSERT INTO apify_batch_targets VALUES (?,?)', [(rid, url) for url in targets])
     for url, city in targets.items():
         mark(conn, 'native', url, city, now)
@@ -146,6 +156,14 @@ def consume_native(conn, reservation, observed, report, outcome):
             WHERE channel='native' AND url=? AND attempted=(SELECT created FROM apify_jobs WHERE id=?)''',
             (time.time(), stats['unique_items'], json.dumps(stats['states']),
              outcome if outcome!='dataset_read' or stats['item_rows'] else 'no_attributed_items', url, reservation))
+    targets = report['targets']
+    states = sorted({state for stats in targets.values() for state in stats['states']})
+    receipt = {'run_id':report['run_id'], 'outcome':outcome, 'targets':len(targets),
+               'targets_with_items':sum(bool(stats['unique_items']) for stats in targets.values()),
+               'targets_with_seller_state':sum(bool(stats['states']) for stats in targets.values()),
+               'seller_states':states, 'unattributed_item_rows':report['unattributed_items'],
+               'raw_rows':report['raw_rows'], 'retained_distinct_items':len(observed)}
+    conn.execute('UPDATE facebook_sweep_receipts SET result=? WHERE reservation=?',(json.dumps(receipt),reservation))
     from scrapers.apify_facebook import unavailable
     candidates = []
     for url in observed:
@@ -159,6 +177,8 @@ def consume_native(conn, reservation, observed, report, outcome):
                            '_facebook_unverified_details':True})
     DiscoveryQueue.ensure_schema(conn)
     DiscoveryQueue.stage(conn, NS, candidates)
+    row = conn.execute('SELECT batch FROM facebook_sweep_receipts WHERE reservation=?',(reservation,)).fetchone()
+    return dict(receipt, batch=row[0] if row else None, queued=len(candidates))
 
 
 async def native_tick():
@@ -342,8 +362,17 @@ async def index_tick():
     return {'state':'index_read', 'batch':number, 'cities':len(cities)-offset}
 
 
+def pilot_open():
+    if Config.FACEBOOK_NORTH_AMERICA_PILOT_USD <= 0:
+        return False
+    from scrapers.apify_facebook import store
+    with store() as conn:
+        row = conn.execute("SELECT value FROM apify_state WHERE key='north_america_cursor'").fetchone()
+        return int(row[0]) < 13 if row else True
+
+
 async def tick():
-    if not Config.FACEBOOK_NORTH_AMERICA_ENABLED or not claim_window('fb:sweep:lease', INTERVAL_MINUTES*60-15):
+    if not Config.FACEBOOK_NORTH_AMERICA_ENABLED:
         return
     async def run(channel, fn):
         try:
@@ -353,7 +382,13 @@ async def tick():
             result = {'state':'unavailable','reason':reason}
         write('fb:sweep:'+channel+':health', {**result,'at':time.time()})
         log.info('Facebook North America %s: %s', channel, result)
-    await asyncio.gather(run('native',native_tick),run('index',index_tick))
+    native_interval = 45 if pilot_open() else INTERVAL_MINUTES*60-15
+    work = []
+    if claim_window('fb:sweep:native:lease', native_interval):
+        work.append(run('native',native_tick))
+    if claim_window('fb:sweep:index:lease', INTERVAL_MINUTES*60-15):
+        work.append(run('index',index_tick))
+    await asyncio.gather(*work)
 
 
 def coverage():

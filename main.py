@@ -1132,7 +1132,7 @@ async def main():
     hours = _parse_hours(Config.SEARCH_HOURS)
     scheduler = AsyncIOScheduler()
     from facebook_sweep import tick as facebook_sweep_tick, INTERVAL_MINUTES
-    scheduler.add_job(facebook_sweep_tick, "interval", minutes=INTERVAL_MINUTES, id="facebook-north-america",
+    scheduler.add_job(facebook_sweep_tick, "interval", minutes=(1 if Config.FACEBOOK_NORTH_AMERICA_PILOT_USD > 0 else INTERVAL_MINUTES), id="facebook-north-america",
                       max_instances=1, coalesce=True, misfire_grace_time=60)
     scheduler.add_job(facebook_verification_tick, "interval", minutes=1, id="facebook-national-details",
                       max_instances=1, coalesce=True, misfire_grace_time=30)

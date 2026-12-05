@@ -529,10 +529,12 @@ class ApifyFacebookScraper(BaseScraper):
                     log.warning('Apify detail %s deferred for %sh; candidate retained', url, delay // 3600)
             if phase == 'north_america':
                 from facebook_sweep import consume_native
-                consume_native(conn,reservation,observed,report,
+                receipt = consume_native(conn,reservation,observed,report,
                     'expired' if expired else 'partial' if self.failures else 'dataset_read')
             conn.execute("UPDATE apify_jobs SET done=1 WHERE id=?", (reservation,))
             conn.commit()
+        if phase == 'north_america':
+            log.info('Facebook national receipt %s', json.dumps(receipt))
         return observed
 
     async def search(self) -> list:

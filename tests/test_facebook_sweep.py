@@ -74,6 +74,20 @@ class SweepTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(Config,'FACEBOOK_NORTH_AMERICA_EXTRA_USD',.31), store() as conn:
                 self.assertIsNone(sweep.reserve_batch(conn,sweep.batch(1),1,time.time())[0])
 
+    def test_one_time_pilot_stops_after_thirteen_batches(self):
+        write('apify:account',{'account_usage_ceiling_usd':25,'included_monthly_usd':5,'usage_usd':1})
+        with patch('resource_monitor.apify_auxiliary_capacity',return_value={'account_headroom_usd':-1}), patch.object(
+                Config,'FACEBOOK_NORTH_AMERICA_PILOT_USD',3.90), patch.object(Config,'FACEBOOK_NORTH_AMERICA_EXTRA_USD',0):
+            for i in range(14):
+                with store() as conn:
+                    sweep.tables(conn)
+                    rid, _ = sweep.reserve_batch(conn,sweep.batch(i),i,time.time())
+                    self.assertEqual(bool(rid),i<13)
+                    conn.execute('UPDATE apify_jobs SET done=1')
+                    conn.commit()
+            with store() as conn:
+                self.assertEqual(conn.execute("SELECT sum(cap) FROM apify_jobs").fetchone()[0],3900000)
+
     async def test_native_transport_queue_availability_and_attribution(self):
         requests = []
         first_url = next(iter(sweep.batch(0)))
@@ -105,6 +119,9 @@ class SweepTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(any('222' in u or '444' in u for u in queued))
             self.assertEqual(queue.conn.execute('SELECT count(*) FROM facebook_sweep_targets WHERE outcome="no_attributed_items"').fetchone()[0],len(sweep.batch(0))-1)
             self.assertEqual(queue.conn.execute('SELECT done FROM apify_jobs').fetchone()[0],1)
+            receipt = json.loads(queue.conn.execute('SELECT result FROM facebook_sweep_receipts').fetchone()[0])
+            self.assertEqual((receipt['targets_with_seller_state'],receipt['targets_with_items'],receipt['seller_states']),
+                             (1,1,['KY']))
 
     async def test_index_keeps_place_and_requires_item_urls(self):
         url = 'https://www.facebook.com/marketplace/item/888/'

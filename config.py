@@ -120,6 +120,7 @@ class Config:
     FACEBOOK_NORTH_AMERICA_ENABLED = _bool("FACEBOOK_NORTH_AMERICA_ENABLED", "true")
     # Optional incremental, operator-authorized Actor spend over a rolling 31 days.
     FACEBOOK_NORTH_AMERICA_EXTRA_USD = float(os.getenv("FACEBOOK_NORTH_AMERICA_EXTRA_USD", "0"))
+    FACEBOOK_NORTH_AMERICA_PILOT_USD = float(os.getenv("FACEBOOK_NORTH_AMERICA_PILOT_USD", "0"))
     APIFY_REGIONAL_CAP_USD = 0.027
     APIFY_REGIONAL_MONTHLY_LIMIT_USD = 1.7
     APIFY_GUARD_HOURS = max(1, float(os.getenv("APIFY_GUARD_HOURS", "10")))
