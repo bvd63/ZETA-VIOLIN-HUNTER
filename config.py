@@ -118,6 +118,8 @@ class Config:
     # two US searches/details. Neither the account nor aggregate $5 cap grows.
     APIFY_REGIONAL_ENABLED = _bool('APIFY_REGIONAL_ENABLED','true')
     FACEBOOK_NORTH_AMERICA_ENABLED = _bool("FACEBOOK_NORTH_AMERICA_ENABLED", "true")
+    # Optional incremental, operator-authorized Actor spend over a rolling 31 days.
+    FACEBOOK_NORTH_AMERICA_EXTRA_USD = float(os.getenv("FACEBOOK_NORTH_AMERICA_EXTRA_USD", "0"))
     APIFY_REGIONAL_CAP_USD = 0.027
     APIFY_REGIONAL_MONTHLY_LIMIT_USD = 1.7
     APIFY_GUARD_HOURS = max(1, float(os.getenv("APIFY_GUARD_HOURS", "10")))

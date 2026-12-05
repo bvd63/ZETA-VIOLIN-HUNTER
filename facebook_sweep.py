@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from functools import lru_cache
 import json
 import logging
+import math
 from pathlib import Path
 import time
 import uuid
@@ -24,7 +25,7 @@ NS = 'search:Facebook North America'
 CITY = namedtuple('City', 'country region name slug')
 # Ordered by evidence: recent Zeta sales in MT/KY, then documented fiddle communities.
 # References and the source of the public locality identifiers are in docs/apify-facebook.md.
-FOCUS = ('billings-mt', 'bowling-green-ky', 'billings-mt', 'bowling-green-ky', 'sydney-ns', 'ottawa', 'nashville', 'flint-mi', 'oakland')
+FOCUS = ('billings-mt', 'bowling-green-ky', 'billings-mt', 'bowling-green-ky', 'gatineau-qc', 'sydney-ns', 'ottawa', 'nashville', 'flint-mi', 'oakland')
 ALIASES = tuple(dict.fromkeys(('JV5', 'Jazz Fusion', 'JLP', 'JV45', 'Jean Luc Ponty', 'Zeta', 'Zetta',
           'Zeta sunburst', 'Jazz Standard', 'Zeta fiddle', 'Zeta violon', 'Zeta electric violin',
           *ROTATING_MODEL_CODES, *('Zeta '+variant for variant in STRING_VARIANTS))))
@@ -84,7 +85,7 @@ def mark(conn, channel, url, city, stamp):
         (channel, url, city.country, city.region, city.name, stamp))
 
 
-def reserve_batch(conn, targets, cursor, now):
+def reserve_batch(conn, targets, cursor, now, report=None):
     from resource_monitor import apify_auxiliary_capacity
     # Respect real account credit and existing provider reservations. Interrupted
     # POSTs keep their reservation; absent IDs never cause an immediate retry.
@@ -110,8 +111,23 @@ def reserve_batch(conn, targets, cursor, now):
     other_caps = ((Config.APIFY_REGIONAL_MONTHLY_LIMIT_USD if Config.APIFY_REGIONAL_ENABLED else 0, 'regional'),
                   (Config.APIFY_LEBONCOIN_MONTHLY_LIMIT_USD if Config.APIFY_LEBONCOIN_ENABLED else 0, 'leboncoin'))
     other_protected = sum(max(0, cap - spent_micro(conn, period, phase)/1_000_000) for cap, phase in other_caps)
-    if capacity['account_headroom_usd'] - other_protected < CAP_PER_BATCH:
-        return None, 'insufficient verified surplus'
+    included_room = capacity['account_headroom_usd'] - other_protected
+    if report is not None:
+        report.update(included_usd=account.get('included_monthly_usd'), metered_usd=account.get('usage_usd'),
+                      included_surplus_after_reserves_usd=round(included_room, 4), batch_max_usd=CAP_PER_BATCH)
+    if included_room < CAP_PER_BATCH:
+        # Only an explicit operator allowance can extend beyond included credit.
+        # The account ceiling bounds what a request may use; it never grants spending by itself.
+        allowance = Config.FACEBOOK_NORTH_AMERICA_EXTRA_USD
+        ceiling = account.get('account_usage_ceiling_usd')
+        if not math.isfinite(allowance) or allowance <= 0 or type(ceiling) not in (int, float) or not math.isfinite(ceiling):
+            return None, 'insufficient verified surplus'
+        ceiling_room = included_room + ceiling - account['included_monthly_usd']
+        reserved = conn.execute('''SELECT coalesce(sum(coalesce(c.cost,j.cap)),0) FROM apify_jobs j
+            LEFT JOIN apify_verified_costs c ON c.run_id=j.run_id
+            WHERE phase=? AND created>=?''', (PHASE, now-31*86400)).fetchone()[0]
+        if min(ceiling_room, allowance - reserved / 1_000_000) < CAP_PER_BATCH:
+            return None, 'national allowance or provider ceiling reached'
     rid = uuid.uuid4().hex
     conn.execute('INSERT INTO apify_jobs (id,phase,created,cap,period) VALUES (?,?,?,?,?)',
                  (rid, PHASE, now, round(CAP_PER_BATCH*1_000_000), period))
@@ -172,10 +188,11 @@ async def native_tick():
                 return {'state':'dataset expired'}
         else:
             targets = batch(cursor)
+            funding = {}
             with store() as conn:
-                rid, why = reserve_batch(conn,targets,cursor,time.time())
+                rid, why = reserve_batch(conn,targets,cursor,time.time(),funding)
             if not rid:
-                return {'state':why,'next_batch':cursor}
+                return {'state':why, 'next_batch':cursor, **funding}
             rid, rows = await scraper._start(client, PHASE, [{'url':url} for url in targets], CAP_PER_BATCH, reservation=rid)
         scraper._consume(rid,PHASE,rows,resumed=bool(pending))
         return {'state':'partial' if scraper.failures else 'dataset_read','raw':len(rows),
@@ -192,6 +209,41 @@ def index_query(city, sweep):
     return f'site:facebook.com/marketplace/item/ ({signals[sweep%len(signals)]}) {area}'
 
 
+async def brave_index(client, city, query, language):
+    from html import unescape
+    from offer_verifier import index_card_negative
+    from search_budget import reserve_request
+    from scrapers.brave import BRAVE_API
+
+    if not Config.BRAVE_API_KEY or float(read('fb:sweep:brave:retry', 0)) > time.time():
+        raise ValueError('unavailable or in cooldown')
+    if not reserve_request('brave', Config.BRAVE_MONTHLY_QUOTA, manual=True, national=True):
+        raise ValueError('scheduled capacity or national allowance')
+    response = await client.get(BRAVE_API, headers={'X-Subscription-Token':Config.BRAVE_API_KEY, 'Accept':'application/json'},
+                                params={'q':query, 'count':20, 'country':city.country,'search_lang':language,
+                                        'spellcheck':'false', 'text_decorations':'false'})
+    if response.status_code != 200:
+        from http_limits import retry_after_seconds
+        delay = retry_after_seconds(response.headers.get('Retry-After','')) if response.status_code == 429 else 3600
+        write('fb:sweep:brave:retry', time.time()+delay)
+        raise ValueError('HTTP '+str(response.status_code))
+    data = response.json()
+    if not isinstance(data, dict) or not isinstance(data.get('query'), dict) or data['query'].get('original') != query:
+        raise ValueError('query mismatch')
+    web = data.get('web')
+    values = web.get('results') if isinstance(web, dict) else None
+    if not isinstance(values,list):
+        raise ValueError('web results missing')
+    rows = []
+    for value in values:
+        if not isinstance(value,dict) or not item_id(value.get('url')) or not isinstance(value.get('title'),str):
+            continue
+        description = unescape(str(value.get('description') or ''))
+        rows.append({'url':value['url'], 'title':unescape(value['title']), 'description':description,
+                     **index_card_negative(value['url'], description)})
+    return rows, len(values), 'brave'
+
+
 async def index_attempt(client, city, query):
     from http_limits import retry_after_seconds
     from scrapers.duckduckgo import SEARCH_URL, parse_results
@@ -205,11 +257,13 @@ async def index_attempt(client, city, query):
         try:
             response = await client.post(SEARCH_URL, data={'q': query, 'kl': city.country.lower() + '-' + language})
             response.raise_for_status()
+            if response.status_code != 200:
+                raise ValueError(f'HTTP {response.status_code}')
             rows, raw = parse_results(response.text, query)
             return rows, raw, 'duckduckgo'
         except (httpx.HTTPError, ValueError) as exc:
             status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
-            reason = 'HTTP ' + str(status) if status else type(exc).__name__
+            reason = 'HTTP ' + str(status) if status else str(exc) if isinstance(exc, ValueError) else type(exc).__name__
             delay = 6*3600
             if status == 429:
                 delay = max(delay, retry_after_seconds(exc.response.headers.get('Retry-After','')))
@@ -236,6 +290,12 @@ async def index_attempt(client, city, query):
                 failures.append('Serper ' + reason)
         else:
             failures.append('Serper ' + refusal.get('reason','capacity'))
+    try:
+        return await brave_index(client, city, query, language)
+    except httpx.HTTPError as exc:
+        failures.append('Brave ' + type(exc).__name__)
+    except ValueError as exc:
+        failures.append('Brave ' + str(exc)[:65])
     raise RuntimeError(', '.join(failures))
 
 

@@ -58,6 +58,22 @@ class SweepTests(unittest.IsolatedAsyncioTestCase):
             with store() as conn:
                 self.assertEqual(conn.execute('SELECT count(*) FROM apify_jobs').fetchone()[0],1)
 
+    def test_paid_allowance_requires_consent_and_real_capacity(self):
+        account = {'account_usage_ceiling_usd':25, 'included_monthly_usd':5, 'usage_usd':1}
+        write('apify:account',account)
+        with patch('resource_monitor.apify_auxiliary_capacity',return_value={'account_headroom_usd':-1}):
+            for allowance, ceiling, accepted in ((0,25,False), (99,5,False), (.29,25,False), (.31,25,True)):
+                write('apify:account',{**account,'account_usage_ceiling_usd':ceiling})
+                with patch.object(Config,'FACEBOOK_NORTH_AMERICA_EXTRA_USD',allowance), store() as conn:
+                    sweep.tables(conn)
+                    rid, _ = sweep.reserve_batch(conn,sweep.batch(0),0,time.time())
+                    self.assertEqual(bool(rid),accepted)
+            with store() as conn:
+                conn.execute("UPDATE apify_jobs SET done=1")
+                conn.commit()
+            with patch.object(Config,'FACEBOOK_NORTH_AMERICA_EXTRA_USD',.31), store() as conn:
+                self.assertIsNone(sweep.reserve_batch(conn,sweep.batch(1),1,time.time())[0])
+
     async def test_native_transport_queue_availability_and_attribution(self):
         requests = []
         first_url = next(iter(sweep.batch(0)))
@@ -107,13 +123,36 @@ class SweepTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((read('fb:sweep:index:cursor'),read('fb:sweep:index:offset')),(1,0))
         self.assertNotEqual(attempt.await_args_list[0].args[1].slug, sweep.FOCUS[0])
 
+    async def test_brave_backup_requires_query_echo_and_reserves_paid_calls(self):
+        city = sweep.catalogue()[0][0]
+        q = sweep.index_query(city,0)
+        data = {'query':{'original':q},'web':{'results':[{'url':'https://www.facebook.com/marketplace/item/7001/','title':'Zeta JV5'},
+            {'url':'https://www.facebook.com/groups/123','title':'Zeta'}]}}
+        with patch.object(Config,'BRAVE_API_KEY','fixture'), patch.object(Config,'BRAVE_MONTHLY_QUOTA',1000), patch(
+                'search_budget.reserve_request',return_value=True) as reservation:
+            async with httpx.AsyncClient(transport=httpx.MockTransport(lambda req:httpx.Response(200,json=data))) as client:
+                rows, raw, engine = await sweep.brave_index(client,city,q,'en')
+                self.assertEqual((len(rows),raw,engine),(1,2,'brave'))
+                reservation.assert_called_with('brave',1000,manual=True,national=True)
+                data['query']['original'] = 'unrelated'
+                with self.assertRaisesRegex(ValueError,'query mismatch'):
+                    await sweep.brave_index(client,city,q,'en')
+
+    def test_brave_national_limit_uses_same_actual_quota(self):
+        from search_budget import reserve_request
+        self.assertTrue(reserve_request('brave',5000,manual=True,national=True))
+        self.assertTrue(reserve_request('brave',5000,manual=True,national=True))
+        self.assertFalse(reserve_request('brave',5000,manual=True,national=True))
+        self.assertTrue(reserve_request('brave',5000,manual=True))
+        self.assertTrue(reserve_request('brave',5000))
+
     async def test_challenge_and_unavailable_credit_are_not_zero_results(self):
         def respond(req):
             return httpx.Response(200, text='<form action="/anomaly">challenge</form>')
         city = sweep.catalogue()[0][0]
-        with patch.object(Config,'SERPER_API_KEY',''):
+        with patch.object(Config,'SERPER_API_KEY',''), patch.object(Config,'BRAVE_API_KEY',''):
             async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-                with self.assertRaisesRegex(RuntimeError,'DuckDuckGo ValueError'):
+                with self.assertRaisesRegex(RuntimeError,'DuckDuckGo challenge page'):
                     await sweep.index_attempt(http,city,sweep.index_query(city,0))
         self.assertGreater(read('fb:sweep:ddg:retry'),time.time())
 

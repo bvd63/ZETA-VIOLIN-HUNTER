@@ -11,7 +11,7 @@ from config import Config
 log = logging.getLogger(__name__)
 
 
-def reserve_request(engine: str, limit: int, *, manual: bool = False) -> bool:
+def reserve_request(engine: str, limit: int, *, manual: bool = False, national: bool = False) -> bool:
     """Fail closed on ledger errors. UTC month for Brave, Pacific day for Google."""
     if limit <= 0:
         return False
@@ -75,6 +75,16 @@ def reserve_request(engine: str, limit: int, *, manual: bool = False) -> bool:
                 if used + 1 + protected > limit:
                     conn.rollback()
                     return False
+        if national:
+            if engine != 'brave' or not manual:
+                return False
+            national_key = f"brave_national_daily:{now:%Y-%m-%d}"
+            row = conn.execute('SELECT last_run FROM scraper_runs WHERE scraper=?',(national_key,)).fetchone()
+            national_used = int(row[0]) if row else 0
+            if national_used >= 2:
+                conn.rollback()
+                return False
+            conn.execute('INSERT OR REPLACE INTO scraper_runs VALUES (?,?)',(national_key,str(national_used+1)))
         if used >= limit:
             conn.rollback()
             return False
