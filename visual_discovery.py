@@ -147,9 +147,15 @@ async def native_search(slot):
         round_number.reset(token)
 
 
-async def discovery_tick():
-    import main
-    if main.search_cycle_lock.locked():
+async def discovery_tick(search_lock):
+    # The scheduler passes its own lock, including when started as python main.py.
+    # Allow short detail checks to finish before giving the slot back to a core cycle.
+    for _ in range(10):
+        if not search_lock.locked():
+            break
+        await asyncio.sleep(4)
+    if search_lock.locked():
+        log.info('Photo discovery deferred during active work; both cursors retained')
         return
     async def run(name,fn):
         key='visual:'+name+':cursor'

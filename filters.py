@@ -657,8 +657,8 @@ def classify(listing: dict) -> str:
     if not (title_conclusive or is_zeta_violin(title, body_for_noise, **metadata)):
         if not listing.get("_visual_match"):
             return "non_zeta"
-        from visual_search import bound_match, GENERIC_BRANDS
-        if not bound_match(listing) or str(metadata["brand"]).strip().casefold() not in GENERIC_BRANDS:
+        from visual_search import bound_match, eligible_visual_brand
+        if not bound_match(listing) or not eligible_visual_brand(metadata["brand"]):
             return "non_zeta"
     if not is_valid_listing_url(str(listing.get("url", ""))):
         return "url"

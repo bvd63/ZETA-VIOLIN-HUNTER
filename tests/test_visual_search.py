@@ -61,6 +61,9 @@ class VisualTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(in_scope('https://facebook.com.invalid/marketplace/item/123/',path))
         for title in ('Zeta JV5 electric violin','Used violin case only','Capriccio electric violin','SOLD electric violin'):
             self.assertEqual(stage_cards([{**self.item,'title':title}]),0,title)
+        from visual_search import candidate
+        self.assertTrue(candidate(dict(self.item,brand='Marque inconnue')))
+        self.assertFalse(candidate(dict(self.item,brand='Yamaha')))
         self.assertEqual(stage_cards([self.item]),1)
         with DiscoveryQueue(QUEUE) as queue:
             self.assertEqual(len(queue.claim(2)),1)

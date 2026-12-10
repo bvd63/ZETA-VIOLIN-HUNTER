@@ -1166,7 +1166,7 @@ async def main():
                       max_instances=1, coalesce=True, misfire_grace_time=60)
     from visual_discovery import discovery_tick, reopened_tick
     from visual_search import visual_tick
-    scheduler.add_job(discovery_tick, 'interval', minutes=10, id='visual-discovery',
+    scheduler.add_job(discovery_tick, 'interval', minutes=10, id='visual-discovery', args=[search_cycle_lock],
                       start_date=datetime.now(scheduler.timezone)+timedelta(seconds=35),
                       max_instances=1, coalesce=True, misfire_grace_time=90)
     scheduler.add_job(visual_tick, 'interval', minutes=2, id='visual-photo-verification',

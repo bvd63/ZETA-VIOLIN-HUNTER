@@ -48,6 +48,15 @@ def primary_photos(listing, soup, products, final_url):
         listing['_primary_photos'] = images
 
 
+def eligible_visual_brand(value):
+    value=' '.join(str(value or '').casefold().split())
+    return value in GENERIC_BRANDS or value in {
+        'unknown maker','unknown brand','brand unknown','maker unknown','unbranded violin','brandless',
+        'marque inconnue','marque non renseignée','sans marque connue','fabricant inconnu','ohne marke',
+        'marke unbekannt','hersteller unbekannt','sin marca','marca desconocida','senza marca','merkloos',
+        'marca necunoscută','fără marcă','nieznana marka','ノーブランド','メーカー不明','브랜드 없음','无品牌'}
+
+
 def candidate(item, reason=None):
     if not isinstance(item,dict) or not item.get('url') or not item.get('id'):
         return False
@@ -64,8 +73,7 @@ def candidate(item, reason=None):
         return False
     if reason != 'non_zeta' or capriccio_instrument(str(item.get('title','')), str(item.get('brand',''))):
         return False
-    brand = str(item.get('brand') or '').strip().casefold()
-    if brand not in GENERIC_BRANDS:
+    if not eligible_visual_brand(item.get('brand')):
         return False
     return (is_item_url(url) or item.get('_direct_item_candidate') is True or item.get('source') != 'search'
             or item.get('_visual_index_candidate') is True)
