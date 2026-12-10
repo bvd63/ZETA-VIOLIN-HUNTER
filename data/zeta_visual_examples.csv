@@ -1,0 +1,68 @@
+split,family,reverb_id,photos
+reference,jazz,4411739,0 1 2
+reference,jazz,4620133,0 1
+reference,jazz,48393962,0 1 2
+reference,jazz,92385011,0 2 3
+reference,jazz,102519209,0 1 3
+reference,jazz,67741923,0 1
+reference,jazz,70235633,0 1 2
+reference,jazz,82035982,0
+reference,jlp,52164300,0 1
+reference,jlp,468844,0 1 3
+reference,strados,65351476,0 1
+reference,strados,71083164,0 1 2
+reference,strados,65829436,0 1
+reference,strados,93290892,0 2
+reference,strados,92119933,0 1 2
+reference,other_zeta,102768837,0 1 3
+reference,other_zeta,100207802,0 1 3
+reference,other_zeta,29925362,0 2
+reference,other_zeta,72597623,0 1
+reference,control,65306514,0 2
+reference,control,49415449,0 1
+reference,control,104577957,0 1
+reference,control,3178800,0 2
+reference,control,97585612,0 2
+reference,control,69322730,0 1
+reference,control,90734807,0
+reference,control,51850616,0 3
+reference,control,105031663,0 2
+reference,control,104105803,0 1
+reference,control,92385165,0 1
+reference,control,94359876,0
+reference,control,34334976,0
+reference,control,78189976,0 1
+reference,jazz,78557558,0 1 2
+reference,jazz,11542167,0
+reference,strados,63140639,0
+reference,strados,64885411,0 1
+test,jazz,84467854,0 1 2 3
+test,jazz,103084523,0 1 2 3
+test,jazz,76052769,0 1 2 3
+test,jlp,101270413,0 1 2 3
+test,jazz,917307,0 1 2 3
+test,strados,69991738,0 1 2 3
+test,strados,98899924,0 1 2 3
+test,strados,100790471,0 1 2 3
+test,other_zeta,4737670,0 1 2 3
+test,other_zeta,104223395,0 1 2 3
+test,control,94002029,0 1 2 3
+test,control,105084630,0 1 2 3
+test,control,97100633,0 1 2 3
+test,control,91933196,0 1 2 3
+test,control,75046963,0 1 2 3
+test,control,30215333,0
+test,control,69778830,0 1 2 3
+test,control,102424053,0 1 2 3
+test,control,99061561,0 1 2 3
+holdout,other_zeta,88073959,0 1 2 3
+holdout,other_zeta,7228188,0 1 2 3
+holdout,strados,73834919,0 1 2 3
+holdout,other_zeta,17914738,0 1 2 3
+holdout,control,93481571,0 1 2 3
+holdout,control,17146174,0 1
+holdout,control,105018338,0
+final,jazz,84077878,0 1 2
+final,jazz,4540582,0 1
+final,strados,79109745,0
+final,control,102333340,0 1 2 3

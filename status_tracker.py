@@ -221,7 +221,9 @@ class StatusTracker:
             from provider_state import read
             status['native_mail'] = {'poll': read('native_mail:health', {}),
                                      'verification': read('native_mail:verification', {})}
+            status['visual_search'] = {key:read('visual:'+key+':health',{}) for key in ('native','index','worker')}
             status['reverb_incremental'] = {'enabled':Config.REVERB_INCREMENTAL_ENABLED,'minute':15,
+                                          'minutes':[0,15,30,45], 'reopened':read('reverb:recheck:health',{}),
                                           'last_attempt':read('reverb:incremental:health',{}),
                                           'changes_scheduled_cycle':False}
             core = self.conn.execute("SELECT id,run_at,total_raw,total_sent FROM cycle_summary WHERE work_kind='core' ORDER BY id DESC LIMIT 1").fetchone()

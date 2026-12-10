@@ -32,19 +32,32 @@ class DiscoveryQueue:
         self.conn.close()
 
     def put(self, items: list) -> None:
+        from visual_queries import round_number
+        if self.namespace.startswith('search:') and round_number.get() is not None:
+            from visual_search import candidate, QUEUE
+            visual = [item for item in items if candidate(item)]
+            self.stage(self.conn,QUEUE,visual)
+            from filters import classify
+            items = [item for item in items if not classify(item)]
         self.stage(self.conn, self.namespace, items)
         self.conn.commit()
 
     @staticmethod
     def stage(conn, namespace, items):
         now = time.time()
+        if namespace.startswith('search:'):
+            from visual_search import candidate, QUEUE
+            visual = [item for item in items if candidate(item)]
+            if visual:
+                DiscoveryQueue.stage(conn,QUEUE,visual)
         rows = []
         for item in items:
             if is_disabled_source(item["url"]):
                 continue
             key = canonical_url(item["url"])
             fingerprint = hashlib.sha256(json.dumps(
-                [item.get(k) for k in ("title", "description", "price", "auction_end", "assetAuctionEndDateUtc")],
+                [item.get(k) for k in ("title", "description", "price", "auction_end", "assetAuctionEndDateUtc")]
+                + ([item.get('_native_photos'),item.get('_primary_photos'),item.get('image_url')] if namespace == 'visual:instrument' else []),
                 sort_keys=True).encode()).hexdigest()
             rows.append((namespace, key, json.dumps(item), fingerprint,
                          item.get("_discovery_priority", 1), now, now))

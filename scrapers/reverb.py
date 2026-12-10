@@ -7,7 +7,7 @@ import httpx
 import logging
 import re
 from scrapers.base import BaseScraper
-from reverb_api import build_headers, remember_availability, CLOSED
+from reverb_api import build_headers, remember_availability, gallery_urls, reactivated, CLOSED
 from offer_verifier import _reverb_item_id
 
 log = logging.getLogger(__name__)
@@ -67,6 +67,9 @@ class ReverbScraper(BaseScraper):
         searches = ([{"query":"zeta"},{"make": "Zeta"}] if incremental else
                     [{"query": kw} for kw in market_queries(broad=True, limit=10)] + [{"make": "Zeta"}])
 
+        if getattr(self,'supplemental_query',None):
+            searches = [{'query':self.supplemental_query}]
+            incremental = True
         async with self.make_client(timeout=15, follow_redirects=False) as client:
             for base_params in searches:
                 kw = base_params.get("query") or f"make={base_params.get('make')}"
@@ -156,7 +159,7 @@ class ReverbScraper(BaseScraper):
                                     "ships_to_ro": self._ships_to_ro(item),
                                     "date_posted": (item.get("published_at") or "")[:10],
                                     "relevance_score": self._relevance_score(title, description),
-                                    "image_url": image_url,
+                                    "image_url": image_url, "_native_photos": gallery_urls(item),
                                 }
                                 if confirmed != 'live':
                                     listing.update({'source':'search','_direct_item_candidate':True})
@@ -167,6 +170,8 @@ class ReverbScraper(BaseScraper):
                                         listing['_query_identity_unverified'] = True
                                 else:
                                     listing['_reverb_api_live'] = True
+                                    if reopened_at := reactivated(str(item.get('id'))):
+                                        listing['_reverb_reactivated'] = reopened_at
                                 if previous is None:
                                     seen_ids[listing_id] = len(results)
                                     results.append(listing)

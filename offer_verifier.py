@@ -559,6 +559,9 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
         from vinted_availability import MAX_PAGE_CHARS
         page_limit = MAX_PAGE_CHARS
     soup = BeautifulSoup(text[:page_limit], "lxml")
+    if listing.get('_visual_detail_check'):
+        from visual_search import primary_photos
+        primary_photos(listing,soup,[],final_url)
     if original_offerup:
         for tag in soup.select('head link[rel~="canonical"][href], head meta[property="og:url"][content]'):
             address = urljoin(final_url, tag.get('href') or tag.get('content') or '')
@@ -678,6 +681,8 @@ def inspect_page(listing: dict, text: str, status: int, final_url: str, *, check
     if condition:
         listing['condition'] = condition
     primary_products = [product for product in products if is_primary_product(product,final_url,primary_title)]
+    from visual_search import primary_photos
+    primary_photos(listing,soup,primary_products,final_url)
     if market and market[0] == 'Retail catalog':
         from retail_catalog import page_evidence
         market_status = page_evidence(main, final_url, market[1], listing, primary_products,
@@ -1119,6 +1124,10 @@ async def _verify_offer(listing: dict, client) -> tuple:
                     listing["title"] = api_title
                     listing["description"] = api_description
                     listing.update(identity)
+                    from reverb_api import gallery_urls, reactivated
+                    listing["_primary_photos"] = gallery_urls(data)
+                    if reopened_at := reactivated(reverb.group(1)):
+                        listing['_reverb_reactivated'] = reopened_at
                     listing["_primary_content_checked"] = True
                     listing['_primary_available_at']=checked_started
                     listing["condition"] = (data.get("condition") or {}).get("display_name", "")

@@ -10,6 +10,7 @@ from pathlib import Path
 def main():
     checks = (
         ("tests.test_filters", []),
+        ("tests.test_visual_search", []),
         ("tests.test_trackers", []),
         ("tests.test_dedup", []),
         ("tests.test_liveness", []),
@@ -72,6 +73,10 @@ def main():
                     print('Apify external authentication BLOCKED (401), not verified. Runtime auth guard remains active; other-source repairs may deploy.',flush=True)
                 else:
                     raise
+    if os.getenv('ZETA_VISUAL_MODEL'):
+        from visual_model import smoke_check
+        smoke_check()
+        print('CPU photo matcher and galleries verified in deployment image',flush=True)
     print("Pre-deploy checks complete", flush=True)
 
 

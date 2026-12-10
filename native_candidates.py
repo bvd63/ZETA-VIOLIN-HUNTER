@@ -6,6 +6,9 @@ from keywords import preference_matches
 def card_hints(title: str, description: str, query: str) -> dict | None:
     text = title + ' ' + description
     brand_visible = has_zeta_signal(text)
+    from visual_queries import round_number
+    if round_number.get() is not None and not brand_visible:
+        return {'_native_search_query':query, '_query_identity_unverified':True, '_visual_instrument_query':True}
     if not brand_visible and not (has_zeta_signal(query) and has_violin_word(text)):
         return None
     return {'_native_search_query':query, '_query_identity_unverified':not brand_visible}

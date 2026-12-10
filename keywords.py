@@ -10,6 +10,7 @@ BASE_MODEL_CODES = ("JV44", "JV45", "SV24", "SV25", "SV43", "SV244", "CV44", "EV
 # Reverb PV244 supplies an additional term for identity and grouped searches.
 ROTATING_MODEL_CODES = BASE_MODEL_CODES + ("JV5", "JLP4", "JV4")
 MODEL_CODES = ROTATING_MODEL_CODES + ("PV244",)
+SUPPLEMENTAL_MODEL_CODES = ("JV204", "SV14", "EV04")
 MODEL_NAMES = (
     "jazz fusion", "jazz standard", "jazz modern", "jazz classic", "jazz acoustic pro",
     "jazz fusion legacy", "fusion legacy", "jazz legacy", "strados modern",
@@ -21,7 +22,7 @@ PREFERRED_QUERIES = ("Zeta JLP", "Zeta sunburst", "Zeta tobacco burst", "Zeta JL
 JLP_RX = re.compile(r"\bjlp(?:[\s-]?[45])?\b|\bjean[\s-]*luc[\s-]*ponty\b", re.I)
 BURST_RX = re.compile(r"\b(?:sun[\s-]*burst|(?:tobacco|honey|jlp)[\s-]*burst)\b", re.I)
 STRADOS_MODEL_RX = re.compile(r"\bstrados\b|ストラドス|스트라도스", re.I)
-JV_PATTERN = r"\bjv[\s-]?(?:44|45|4|5)\b|\bjvs[\s-]?4\b"
+JV_PATTERN = r"\bjv\s*-?\s*(?:204|44|45|4|5)\b|\bjvs\s*-?\s*4\b"
 JAZZ_TITLE_RX = re.compile(r"\bjazz\b|" + JV_PATTERN, re.I)
 JAZZ_DESCRIPTION_RX = re.compile(
     JV_PATTERN + r"|\bjazz[\s-]+(?:fusion|standard|modern|classic|acoustic\s+pro|legacy)\b"
@@ -140,6 +141,9 @@ def market_queries(language: str = "en", *, broad: bool = False, limit: int = 8,
     signal filter. Craigslist uses only four queries for hundreds of areas.
     Rotation is evaluated per search(), never frozen at container import time.
     """
+    from visual_queries import round_number, term
+    if round_number.get() is not None:
+        return [term(language,round_number.get())]
     word = VIOLIN_WORDS.get(language, "violin")
     core = ["zeta" if broad else f"Zeta {word}", "Zeta Jazz Fusion", "strados"] + list(extra)
     if language == "ja":

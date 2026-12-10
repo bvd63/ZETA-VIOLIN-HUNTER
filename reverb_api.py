@@ -76,12 +76,42 @@ def remember_availability(data):
     state = listing_state(data,item_id)
     if state == 'unknown':
         return None
-    from provider_state import write
+    import json
+    from provider_state import store
     key = 'availability:indexed_closed:reverb:' + item_id
     try:
-        write(key, {} if state == 'live' else {
-            'reason':'Reverb: API primar state=' + state,
-            'observed':time.time(), 'source':'primary_api'})
+        with store() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            row = conn.execute('SELECT value FROM provider_state WHERE key=?',(key,)).fetchone()
+            before = json.loads(row[0]) if row else {}
+            now = time.time()
+            if state == 'live' and before.get('reason') and before.get('source') == 'primary_api':
+                conn.execute('INSERT OR REPLACE INTO provider_state VALUES (?,?)',('reverb:reopened:'+item_id,json.dumps(now)))
+            value = {} if state == 'live' else {'reason':'Reverb: API primar state=' + state,
+                                                'observed':now,'source':'primary_api'}
+            if not row or value != before:
+                conn.execute('INSERT OR REPLACE INTO provider_state VALUES (?,?)',(key,json.dumps(value)))
+            conn.commit()
     except Exception:
         return None
     return state
+
+
+def reactivated(item_id):
+    from provider_state import read
+    stamp = float(read('reverb:reopened:'+item_id,0))
+    return stamp
+
+
+def gallery_urls(data):
+    from visual_search import urls
+    images = []
+    for photo in data.get('photos') or []:
+        links = photo.get('_links') if isinstance(photo,dict) else None
+        if isinstance(links,dict):
+            for size in ('large_crop','full','large','small_crop','thumbnail'):
+                image = links.get(size)
+                if isinstance(image,dict) and image.get('href'):
+                    images.append(image['href'])
+                    break
+    return urls(images)

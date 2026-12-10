@@ -255,6 +255,8 @@ class EbayScraper(BaseScraper):
                                 "date_posted": str(item.get("itemCreationDate") or "")[:10],
                                 "relevance_score": self._relevance_score(title, description),
                                 "image_url": image_url,
+                                "_native_photos": [image_url] + [image.get("imageUrl") for image in
+                                    (item.get("additionalImages") or [])[:35] if isinstance(image,dict)],
                                 **(card_hints(title, description, kw) or {'_native_search_query': kw, '_query_identity_unverified': True}),
                             })
                         return len(items) >= 50

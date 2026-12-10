@@ -131,6 +131,8 @@ def normalize(row: dict) -> dict:
             row.get('moreDetails', {}).get('redacted_description') if isinstance(row.get('moreDetails'), dict) else '')),
         "condition": _text(row.get("condition")),
         "image_url": image, "relevance_score": 8, "provider": "apify",
+        "_native_photos": [image] + [p.get("photo_image_url") or p.get("image", {}).get("uri") for p in
+            (photos if isinstance(photos,list) else [])[:35] if isinstance(p,dict) and isinstance(p.get("image",{}),dict)],
         "apify_is_live": _flag(row, "isLive", "is_live"),
         "apify_is_sold": _flag(row, "isSold", "is_sold"),
         "apify_is_pending": _flag(row, "isPending", "is_pending"),
@@ -503,6 +505,12 @@ class ApifyFacebookScraper(BaseScraper):
                         # hold; full detail is checked again in the same slots.
                         conn.execute('UPDATE apify_items SET details=NULL,checked=0 WHERE url=?',(listing['url'],))
                     reason = discovery_reason(listing)
+                    if not unavailable(listing):
+                        from visual_search import candidate as visual_candidate, QUEUE
+                        if visual_candidate(listing):
+                            from discovery_queue import DiscoveryQueue
+                            DiscoveryQueue.ensure_schema(conn)
+                            DiscoveryQueue.stage(conn,QUEUE,[listing])
                     if reason or listing["apify_is_sold"] is True or listing["apify_is_pending"] is True:
                         log.info("Apify discovery %s rejected: %s", listing["url"], reason or "sold/pending")
                         continue

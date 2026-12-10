@@ -153,6 +153,8 @@ def build_scrapers() -> list:
 
 
 def _needs_primary_identity(listing: dict, state: str) -> bool:
+    if listing.get("_visual_match") and state != "live":
+        return True
     return (state == "unknown" and listing.get("source") == "search"
             and not listing.get("_primary_content_checked")
             and (listing.get('_query_identity_unverified') is True or not has_primary_identity(listing)))
@@ -304,6 +306,8 @@ async def _run_scraper_with_resilience(scraper, db: Database, price_tracker: Pri
                     if seeded:
                         log.info('   %s public Facebook leads queued for existing detail budget', seeded)
 
+                from visual_search import stage_cards
+                stage_cards(listings)
                 for listing in listings:
                     remember_indexed_closed(listing)
                     record_candidate(listing, 'discovered', discovery_source=scraper.name)
@@ -462,6 +466,10 @@ async def _verify_delivery_offer(listing: dict, http) -> tuple:
     if listing.get('source') != 'search':
         listing['_direct_item_candidate'] = True
     state, reason = await verify_offer(listing, http)
+    if listing.get('_visual_match') and state == 'live':
+        from visual_search import refresh_photo_evidence
+        if not refresh_photo_evidence(listing):
+            return 'unknown','fotografiile ofertei s-au schimbat; potrivirea se verifică din nou'
     if state == 'collection':
         from discovery_queue import DiscoveryQueue
         with DiscoveryQueue('search:Collections') as queue:
@@ -508,7 +516,7 @@ async def _deliver(notifier: TelegramNotifier, db: Database, price_tracker: Pric
             from collection_pages import known_collection_url
             if known_collection_url(item.get('url', '')):
                 item.pop('verification', None)  # an old queued list may have been labelled live
-            if item.get('verification') in ('live','unknown'):
+            if not item.get('_visual_match') and item.get('verification') in ('live','unknown'):
                 return None if availability_conflict(item, item['verification']) else item
             async with semaphore:
                 if item.get('source') != 'search':
@@ -640,10 +648,10 @@ async def reverb_incremental_tick() -> None:
     hours = {int(h) for h in Config.SEARCH_HOURS.split(',') if h.strip().isdigit()}
     if (local.hour in hours and local.minute < 10) or ((local.hour+1)%24 in hours and local.minute >= 50):
         return
-    if not claim_window('reverb:incremental:last_attempt', 55*60):
+    if not claim_window('reverb:incremental:last_attempt', 14*60):
         return
     # Two pages, at most one transport/5xx retry each; reserve the upper bound.
-    if not reserve('reverb_incremental', 4, 96*31, 96):
+    if not reserve('reverb_incremental', 4, 384*31, 384):
         write('reverb:incremental:health', {'checked':time.time(), 'error':'separate native-request allowance protected'})
         return
     async with search_cycle_lock:
@@ -1156,7 +1164,16 @@ async def main():
                       max_instances=1, coalesce=True, misfire_grace_time=60)
     scheduler.add_job(native_mail_tick, 'interval', minutes=3, id='native-market-alerts',
                       max_instances=1, coalesce=True, misfire_grace_time=60)
-    scheduler.add_job(reverb_incremental_tick, 'cron', minute=15, id='reverb-incremental',
+    from visual_discovery import discovery_tick, reopened_tick
+    from visual_search import visual_tick
+    scheduler.add_job(discovery_tick, 'interval', minutes=10, id='visual-discovery',
+                      start_date=datetime.now(scheduler.timezone)+timedelta(seconds=35),
+                      max_instances=1, coalesce=True, misfire_grace_time=90)
+    scheduler.add_job(visual_tick, 'interval', minutes=2, id='visual-photo-verification',
+                      start_date=datetime.now(scheduler.timezone)+timedelta(seconds=55),
+                      max_instances=1, coalesce=True, misfire_grace_time=60)
+    scheduler.add_job(reopened_tick, 'cron', minute=42, id='reverb-reopened', max_instances=1, coalesce=True)
+    scheduler.add_job(reverb_incremental_tick, 'cron', minute='0,15,30,45', id='reverb-incremental',
                       max_instances=1, coalesce=True, misfire_grace_time=60)
     # misfire_grace_time: if the loop is busy at 12:00:00 the run must still happen
     # (default grace is 1 s, which silently DROPS the only run of the day).

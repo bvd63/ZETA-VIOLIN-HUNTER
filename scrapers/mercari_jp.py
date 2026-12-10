@@ -62,7 +62,7 @@ class MercariJPScraper(BaseScraper):
             "url": item_url(item_id),
             "description": "",
             "date_posted": created.strftime("%Y-%m-%d") if hasattr(created, "strftime") else "",
-            "image_url": str(thumbnails[0]) if thumbnails else "",
+            "image_url": str(thumbnails[0]) if thumbnails else "", "_native_photos": list(thumbnails or [])[:36],
             "relevance_score": self._relevance_score(name),
             **hints,
         }

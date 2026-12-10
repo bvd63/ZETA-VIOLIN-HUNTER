@@ -52,6 +52,7 @@ def normalize_native(row, *, primary=False, expected_id=None):
             'condition': condition, 'location': ', '.join(x for x in (location.get('city'), 'France') if isinstance(x, str) and x),
             'date_posted': str(row.get('first_publication_date') or '')[:10],
             'image_url': next((x for x in photos if isinstance(x, str) and x.startswith('https://')), ''),
+            '_native_photos': [x for x in photos if isinstance(x,str)][:36],
             '_leboncoin_id': identity, '_leboncoin_observed_state': state,
             '_leboncoin_verification_source': 'native mobile API' if primary else 'search card',
             '_leboncoin_primary_checked': primary}

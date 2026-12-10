@@ -106,6 +106,9 @@ class TelegramNotifier:
         from alert_receipts import AlertReceipts
         receipts = AlertReceipts()
         try:
+            reopened_at = listing.get('_reverb_reactivated')
+            if event == 'new' and type(reopened_at) in (float,int) and reopened_at > 0:
+                event = 'reverb-reopened:'+str(reopened_at)
             receipt_id = receipts.prepare(self.chat_id, listing, text, event)
             if held():
                 return False
@@ -115,10 +118,17 @@ class TelegramNotifier:
                 return True
             options = {"parse_mode": "HTML", "disable_notification": not receipts.is_pending(receipt_id),
                        "reply_markup": self._alert_buttons(receipt_id, self._normalize_url(listing.get("url", "")))}
-            image_url = self._normalize_url(str(listing.get("image_url", "") or ""))
+            visual = listing.get('_visual_match') or {}
+            image_url = self._normalize_url(str(visual.get('photo') or listing.get("image_url", "") or ""))
+            caption = text
+            if visual and len(caption) > CAPTION_LIMIT:
+                caption = ("⚠️🎻 <b>CANDIDAT ZETA DIN FOTOGRAFII — MARCĂ DE VERIFICAT</b>\n"
+                           + html.escape(str(listing.get('title',''))[:180]) + "\n"
+                           + html.escape(str(listing.get('platform',''))[:70]) + " · "
+                           + html.escape(str(listing.get('price',''))[:60]) + "\nFotografia potrivită din anunț.")
             data = {}
-            if photo and Config.SEND_PHOTOS and image_url and len(text) <= CAPTION_LIMIT:
-                data = await self._request("sendPhoto", {**options, "photo": image_url, "caption": text})
+            if photo and Config.SEND_PHOTOS and image_url and len(caption) <= CAPTION_LIMIT:
+                data = await self._request("sendPhoto", {**options, "photo": image_url, "caption": caption})
             if not data:
                 if held():
                     return False
@@ -250,7 +260,10 @@ class TelegramNotifier:
 
         safe_url = self._normalize_url(url)
         heading = "🚨🎻 <b>VIOARĂ ZETA GĂSITĂ!</b>"
-        if listing.get("brand_to_check"):
+        visual = listing.get('_visual_match')
+        if visual:
+            heading = "⚠️🎻 <b>CANDIDAT ZETA DIN FOTOGRAFII — MARCĂ DE VERIFICAT</b>"
+        elif listing.get("brand_to_check"):
             heading = "⚠️🎻 <b>CANDIDAT ZETA — MARCĂ DE VERIFICAT</b>"
         elif listing.get("verification") == "unknown":
             heading = "⚠️🎻 <b>CANDIDAT ZETA — DISPONIBILITATE NECONFIRMATĂ</b>"
@@ -259,6 +272,19 @@ class TelegramNotifier:
             f"<b>{html.escape(title[:240])}</b>",
             f"💰 <b>Preț: {html.escape(price)}</b>{self._eur_hint(price_context)}",
         ]
+        if listing.get('_reverb_reactivated'):
+            lines.append("♻️ Reactivată pe Reverb după închiderea anunțului.")
+        if visual:
+            from visual_search import FAMILY_NAMES
+            family = FAMILY_NAMES.get(visual.get('family'),'familie neidentificată')
+            lines.append(f"📷 Seamănă cu Zeta ({family}). Marca, modelul și călușul sunt de verificat.")
+            if visual.get('bridge_hint') == 'compact':
+                lines.append("🎯 Posibil căluș compact tip Jazz, din fotografia potrivită.")
+            if visual.get('bridge_hint') == 'strados' or visual.get('family') == 'strados':
+                lines.append("Strados posibil · interes redus.")
+            photo = self._normalize_url(visual.get('photo',''))
+            if photo:
+                lines.append(f'<a href="{html.escape(photo,quote=True)}">Fotografia care a produs potrivirea</a>')
         if listing.get("brand_to_check"):
             brand = html.escape(str(listing['brand_to_check']))
             lines.append(f"⚠️ Textul sugerează Zeta. Marca declarată în anunț este <b>{brand}</b>.")

@@ -94,7 +94,7 @@ class KijijiScraper(BaseScraper):
                             "url": url if url.startswith("http") else f"https://www.kijiji.ca{url}",
                             "description": description,
                             "date_posted": str(ad.get("activationDate") or "")[:10],
-                            "image_url": image_url,
+                            "image_url": image_url, "_native_photos": [x for x in images if isinstance(x,str)][:36],
                             "relevance_score": self._relevance_score(title, description),
                             **hints,
                         })

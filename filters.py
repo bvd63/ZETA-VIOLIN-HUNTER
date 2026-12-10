@@ -16,7 +16,7 @@ title-only — sellers mention them in bodies of perfectly good listings.
 import re
 import unicodedata
 from urllib.parse import urlsplit
-from keywords import MODEL_CODES, MODEL_NAMES, ARTISTS, JLP_RX, normalize_identity_text
+from keywords import MODEL_CODES, SUPPLEMENTAL_MODEL_CODES, MODEL_NAMES, ARTISTS, JLP_RX, normalize_identity_text
 from source_policy import DISABLED_SCRAPERS, is_disabled_source
 
 
@@ -40,7 +40,7 @@ ZETA_BRAND_NATIVE = ["ゼータ", "제타"]
 # Zeta model codes, optional hyphen (SV-24). Yamaha SV-200/SV-250/EV-205
 # do NOT match because the digits must end at a word boundary.
 MODEL_CODE_RX = re.compile(r"(?<![\w])(?:" + "|".join(
-    r"[\s\-]?".join(re.escape(part) for part in re.findall(r"[A-Za-z]+|\d+", code)) for code in MODEL_CODES
+    r"\s*-?\s*".join(re.escape(part) for part in re.findall(r"[A-Za-z]+|\d+", code)) for code in MODEL_CODES + SUPPLEMENTAL_MODEL_CODES
 ) + r")(?![\w])", re.IGNORECASE)
 
 ZETA_ONLY_ARTIST_RX = _rx([*ARTISTS, "jlp"])
@@ -655,7 +655,11 @@ def classify(listing: dict) -> str:
             and not inventory_evidence):
         return "non_zeta"
     if not (title_conclusive or is_zeta_violin(title, body_for_noise, **metadata)):
-        return "non_zeta"
+        if not listing.get("_visual_match"):
+            return "non_zeta"
+        from visual_search import bound_match, GENERIC_BRANDS
+        if not bound_match(listing) or str(metadata["brand"]).strip().casefold() not in GENERIC_BRANDS:
+            return "non_zeta"
     if not is_valid_listing_url(str(listing.get("url", ""))):
         return "url"
     return ""

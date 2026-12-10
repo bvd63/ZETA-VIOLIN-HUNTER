@@ -10,3 +10,6 @@ curl_cffi==0.17.0
 playwright==1.47.0
 praw==7.7.1
 mercapi>=0.3.0
+onnxruntime==1.23.2
+numpy>=1.26,<3
+Pillow>=11.3,<14

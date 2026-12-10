@@ -18,6 +18,21 @@ log = logging.getLogger(__name__)
 DB_PATH = Config.DB_PATH
 
 
+def reverb_reopening_after(url,delivered_at,conn):
+    from reverb_api import _web_id
+    from datetime import timezone
+    ident = _web_id(url)
+    if not ident or not delivered_at or not conn.execute("SELECT 1 FROM sqlite_master WHERE name='provider_state'").fetchone():
+        return False
+    try:
+        delivered = datetime.fromisoformat(delivered_at)
+        stamp = (delivered if delivered.tzinfo else delivered.replace(tzinfo=timezone.utc)).timestamp()
+    except (ValueError,TypeError):
+        return False
+    row = conn.execute('SELECT value FROM provider_state WHERE key=?',('reverb:reopened:'+ident,)).fetchone()
+    return bool(row and float(row[0]) > stamp)
+
+
 def canonical_url(url: str) -> str:
     """Remove tracking, fragments and marketplace locale aliases, not item IDs."""
     parts = urlsplit(url or "")
@@ -243,7 +258,9 @@ class Database:
 
     def was_url_alerted(self, url: str, auction_end: str = "") -> bool:
         canonical = delivery_url(url)
-        row = self.conn.execute("SELECT auction_end FROM delivered_urls WHERE url = ?", (canonical,)).fetchone()
+        row = self.conn.execute("SELECT auction_end,delivered_at FROM delivered_urls WHERE url = ?", (canonical,)).fetchone()
+        if row and reverb_reopening_after(canonical,row[1],self.conn):
+            return False
         if not row:
             from facebook_discovery import item_id
             identifier = item_id(url)
