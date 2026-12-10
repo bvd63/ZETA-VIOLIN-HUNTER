@@ -59,13 +59,76 @@ def in_scope(url,path):
     return (host == domain or host.endswith('.'+domain)) and (not prefix or parts.path.startswith('/'+prefix+'/'))
 
 
+def index_slot(slot):
+    with store() as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS visual_index_backlog (
+            slot INTEGER PRIMARY KEY, due REAL NOT NULL)""")
+        conn.commit()
+        if slot%4==3:
+            row=conn.execute('SELECT slot FROM visual_index_backlog WHERE due<=? ORDER BY due LIMIT 1',
+                             (time.time(),)).fetchone()
+            if row:
+                return row[0]
+    key='visual:index:next_target'
+    target=int(read(key,slot))
+    write(key,target+1)
+    return target
+
+
+def index_outcome(slot,success):
+    with store() as conn:
+        if success:
+            conn.execute('DELETE FROM visual_index_backlog WHERE slot=?',(slot,))
+        else:
+            conn.execute('INSERT OR REPLACE INTO visual_index_backlog VALUES (?,?)',(slot,time.time()+3600))
+        conn.commit()
+
+
+async def spare_tavily(query,path,http,status):
+    from scrapers.search_reserves import TavilyScraper
+    from provider_state import reserve_work
+    from http_limits import retry_after_seconds
+    from offer_verifier import public_url,index_card_negative
+    search=TavilyScraper()
+    if not search.is_configured() or read('tavily:retry_after',0)>time.time():
+        status['tavily']='unavailable'
+        return None
+    scheduled=(Config.TAVILY_QUERIES_PER_RUN+len(search.extra_queries(0)))*Config.RUNS_PER_DAY*31
+    if not reserve_work('tavily',1,search.rolling_limit(),search.daily_limit,scheduled,auxiliary=True,
+                        counters=(('tavily:visual',1,8,2),)):
+        status['tavily']='scheduled capacity protected'
+        return None
+    host=path.partition('/')[0]
+    response=await http.post(search.api,headers=search.headers(),json=search.payload(query,[host]))
+    status['tavily']=response.status_code
+    if response.status_code in (401,402,403,429):
+        write('tavily:retry_after',time.time()+retry_after_seconds(response.headers.get('retry-after','')))
+    if response.status_code!=200:
+        return None
+    data=response.json()
+    if not isinstance(data,dict) or not isinstance(data.get('results'),list):
+        return None
+    rows=[]
+    for hit in data['results']:
+        if not isinstance(hit,dict) or not isinstance(hit.get('title'),str):
+            continue
+        url=hit.get('url')
+        if isinstance(url,str) and public_url(url):
+            snippet=str(hit.get('content') or '')[:6000]
+            rows.append(dict(url=url,title=hit['title'],description=snippet,**index_card_negative(url,snippet)))
+    return rows
+
+
 async def indexed_search(slot,http):
     from scrapers.duckduckgo import SEARCH_URL,parse_results
     from scrapers.base import BROWSER_HEADERS,BaseScraper
     from scrapers.serper import API,parse_response,payload
     from scrapers.facebook_international import reserve_region
     from http_limits import retry_after_seconds
-    path,query = index_target(slot)
+    target=index_slot(slot)
+    # Persist before transport: timeouts and process exits remain eligible for retry.
+    index_outcome(target,False)
+    path,query = index_target(target)
     rows = None
     status = {}
     if read('visual:ddg:cooldown',0) < time.time():
@@ -80,14 +143,19 @@ async def indexed_search(slot,http):
     if rows is None and Config.SERPER_API_KEY and read('serper:retry_after',0) < time.time():
         refusal={}
         if reserve_region(visual=True,report=refusal):
-            response = await http.post(API,headers={'X-API-KEY':Config.SERPER_API_KEY},json=payload(query,{}))
-            status['serper']=response.status_code
-            if response.status_code == 200:
-                rows,_ = parse_response(response.json(),query)
-            elif response.status_code in (401,402,403,429):
-                write('serper:retry_after',time.time()+retry_after_seconds(response.headers.get('retry-after','')))
+            try:
+                response = await http.post(API,headers={'X-API-KEY':Config.SERPER_API_KEY},json=payload(query,{}))
+                status['serper']=response.status_code
+                if response.status_code == 200:
+                    rows,_ = parse_response(response.json(),query)
+                elif response.status_code in (401,402,403,429):
+                    write('serper:retry_after',time.time()+retry_after_seconds(response.headers.get('retry-after','')))
+            except (ValueError,httpx.HTTPError) as exc:
+                status['serper']=type(exc).__name__
         else:
             status['serper']=refusal.get('reason','capacity')
+    if rows is None:
+        rows=await spare_tavily(query,path,http,status)
     items=[]
     for row in rows or []:
         if in_scope(row['url'],path):
@@ -95,6 +163,8 @@ async def indexed_search(slot,http):
                               source='search',_visual_instrument_query=True,_visual_index_candidate=True))
     stage_cards(items)
     preserve_text(items)
+    if rows is not None:
+        index_outcome(target,True)
     return dict(query=query,providers=status,returned=len(rows or []),in_scope=len(items),verified_search=rows is not None)
 
 

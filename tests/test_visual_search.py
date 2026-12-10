@@ -117,6 +117,25 @@ class VisualTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(fetch.await_count,7)
             self.assertEqual(self.db.pending()[0]['image_url'],item['_native_photos'][6])
 
+    async def test_index_failure_retained_and_tavily_can_recover_in_existing_allowance(self):
+        from visual_discovery import index_slot,index_outcome,spare_tavily
+        from provider_state import store
+        slot=index_slot(0)
+        index_outcome(slot,False)
+        with store() as conn:
+            conn.execute('UPDATE visual_index_backlog SET due=0');conn.commit()
+        self.assertEqual(index_slot(3),slot)
+        url='https://www.facebook.com/marketplace/item/123/'
+        transport=httpx.MockTransport(lambda req:httpx.Response(200,json={'results':[{'url':url,'title':'Electric fiddle','content':'Used'}]}))
+        async with httpx.AsyncClient(transport=transport) as http:
+            with patch.object(Config,'TAVILY_API_KEY','fixture'),patch('provider_state.reserve_work',return_value=True):
+                rows=await spare_tavily('electric fiddle','facebook.com/marketplace/item',http,{})
+            self.assertEqual(rows[0]['url'],url)
+            with patch.object(Config,'TAVILY_API_KEY','fixture'),patch('provider_state.reserve_work',return_value=False):
+                self.assertIsNone(await spare_tavily('x','kijiji.ca',http,{}))
+        index_outcome(slot,True)
+        self.assertNotEqual(index_slot(7),slot)
+
     async def test_reopened_once_and_item_binding(self):
         old={'id':'old','platform':'Reverb','url':self.url,'title':'Zeta violin'}
         self.db.record_alert(old,10)
