@@ -216,7 +216,7 @@ OTHER_BRAND_RX = _rx([
     "fender", "fv-1", "stagg", "cantini", "cecilio", "kinglos", "glasser", "eco-ion",
     "electric violin lutherie", "evl", "vangoa",
     "jordan", "realist", "barcus berry", "barcus-berry", "skyinbow", "harley benton",
-    "ibanez", "jay turser", "k-garage", "k garage", "romain toutant electric violin",
+    "ibanez", "jay turser", "k-garage", "k garage", "k.garage", "carlo giordano", "romain toutant electric violin",
     "3dvarius", "ted brewer", "wood violins", "gewa", "aurora violin", "eastar",
 ])
 

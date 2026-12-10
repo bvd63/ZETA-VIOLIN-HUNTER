@@ -106,6 +106,29 @@ class VisualTests(unittest.IsolatedAsyncioTestCase):
                       'Zeta Strados Geige','Zeta Jazz Fusion sunburst','JV-204 electric violin'):
             self.assertEqual(classify(dict(self.item,title=title)),'',title)
 
+    async def test_all_nine_reported_telegram_titles_block_delivery_even_with_a_photo_match(self):
+        titles = (
+            'Romain Toutant Electric Violin',
+            'Jay Turser JTG-2 Violin-shape Electric Guitar',
+            'K.Garage elektrische silent viool 4/4 + koffer, strijkstok',
+            'Een witte viool en een zwarte electrische viool beide 4/4',
+            'Elektrische Viool 4/4',
+            'Ibanez AF95VLS Violin Sunburst',
+            '5 snarige 4/4 altviool compleet met toebehoren.',
+            'Carlo Giordano 4/4 E-Violine 4-saitig',
+            'PROJECT Unbranded MIJ violin style electric guitar (Violin Burst)',
+        )
+        bot = TelegramNotifier('fixture','owner')
+        with patch.object(bot,'_request',AsyncMock()) as api:
+            for title in titles:
+                with self.subTest(title=title):
+                    item=dict(self.item,title=title,verification='live',_visual_verified_photos=self.photos,
+                              _visual_instrument_query=True,_visual_match={'item':database.canonical_url(self.url),
+                              'version':1,'family':'jazz','photo':self.photos[0],'views':6})
+                    self.assertTrue(classify(item))
+                    self.assertFalse(await bot._send_violin(item,'saved photo-only alert'))
+            api.assert_not_awaited()
+
     async def test_genre_is_not_a_model_on_broad_violin_queries(self):
         item=dict(self.item, _visual_instrument_query=True, description='Great for jazz fusion.')
         self.assertEqual(classify(item),'non_zeta')
