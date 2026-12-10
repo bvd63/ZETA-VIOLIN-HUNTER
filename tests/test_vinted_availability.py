@@ -53,7 +53,7 @@ class VintedTests(unittest.IsolatedAsyncioTestCase):
         state, item = self.examine(page(prefix='<script>' + ' ' * 750_000 + '</script>'))
         self.assertEqual(state, 'live')
         self.assertEqual((item['price'], item['condition'], item['brand_to_check']), ('99 USD', 'Used', 'Stentor'))
-        self.assertEqual(classify(item), '')
+        self.assertEqual(classify(item), 'brand_conflict')
         msg = TelegramNotifier('', '')._format_listing(1, {**item, 'verification':state})
         self.assertIn('MARCĂ DE VERIFICAT', msg.splitlines()[0])
         self.assertIn('Stentor', msg)

@@ -110,21 +110,17 @@ class NotificationsTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(self.receipts.prepare('-456', {'url':plain}, 'new text'), legacy)
         self.assertNotEqual(self.receipts.prepare('-123', {'url':plain, 'auction_end':'2030-01-01'}, 'new'), legacy)
 
-    async def test_brand_conflict_stays_visible_on_reminders_and_price_drops(self):
+    async def test_declared_other_brand_stops_new_and_existing_phone_alerts(self):
         item = {**self.listing, 'brand_to_check':'Stentor', 'verification':'live'}
         msg = self.bot._format_listing(1, item)
         rid = self.receipts.prepare("-123", item, msg)
         self.receipts.delivered(rid, 44, now=1000)
-        with patch.object(self.bot, '_post', AsyncMock(return_value=True)) as send:
-            await self.bot.send_reminders()
-            body = send.await_args.args[1]['text']
-            self.assertIn('CANDIDAT ZETA', body.splitlines()[0])
-            self.assertIn('Stentor', body)
-        with patch.object(self.bot, '_send_violin', AsyncMock(return_value=True)) as send:
-            await self.bot.send_price_drops([(item, {'old_price':'120 USD','new_price':'99 USD','drop_pct':17})])
-            body = send.await_args.args[1]
-            self.assertIn('CANDIDAT ZETA', body.splitlines()[0])
-            self.assertIn('Stentor', body)
+        self.assertEqual(self.receipts.retire_photo_alerts(),1)
+        self.assertFalse(self.receipts.is_pending(rid))
+        with patch.object(self.bot, '_request', AsyncMock()) as api:
+            self.assertFalse(await self.bot._send_violin(item,msg))
+            self.assertFalse(await self.bot.send_price_drops([(item, {'new_price':'99 USD'})]))
+            api.assert_not_awaited()
 
     async def test_only_exact_already_applied_button_edit_is_idempotent_success(self):
         description='Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message'

@@ -71,8 +71,12 @@ async def replay(root):
                             await _deliver(notifier,db,prices,pending)
                 output.append(dict(source_example=ident,primary_state=state,outcome=status,delivery=delivered))
                 expected=state=='live' and row['family']!='control'
-                assert bool(delivered)==expected,(ident,status)
-                assert all(d['visual_label'] and d['method']=='sendPhoto' and d['photo'] in images for d in delivered)
+                assert not delivered and not pending,(ident,status,delivered)
+                assert (status=='photo_review')==expected,(ident,status)
+                if expected:
+                    with DiscoveryQueue('visual:review') as saved:
+                        assert saved.conn.execute('SELECT 1 FROM discovery_queue WHERE namespace=? AND key=?',
+                            (saved.namespace,url)).fetchone(), ident
         finally:
             prices.close()
             db.close()

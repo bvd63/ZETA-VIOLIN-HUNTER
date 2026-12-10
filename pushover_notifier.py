@@ -70,6 +70,8 @@ class PushoverNotifier:
                 if alert["acknowledged_at"] is not None or alert.get('technically_closed') or alert.get('review_held'):
                     if await self.cancel(alert["id"]):
                         receipts.push_finished(alert["id"])
+                        if alert.get("technically_closed"):
+                            log.info("Pushover cancellation accepted for withdrawn alert %s", alert["id"])
                     continue
                 if not alert["receipt"]:
                     continue  # uncertain POST; cancel-by-tag before the retry

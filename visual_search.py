@@ -7,17 +7,13 @@ from urllib.parse import urljoin, urlsplit
 
 from database import canonical_url
 from discovery_queue import DiscoveryQueue
-from filters import capriccio_instrument, classify, has_violin_word
+from filters import capriccio_instrument, classify, has_violin_word, eligible_visual_brand
 from offer_verifier import availability_conflict, is_item_url, public_dns, public_url, verify_offer
 from source_review import hold_reason as source_review_hold
 
 log = logging.getLogger(__name__)
 QUEUE = 'visual:instrument'
-FAMILY_NAMES = {'jlp': 'JLP / Jean-Luc Ponty', 'jazz': 'Jazz / JV', 'strados': 'Strados',
-                'other_zeta': 'alte modele Zeta', 'uncertain': 'familie neidentificată'}
-GENERIC_BRANDS = {'', 'unknown', 'unbranded', 'generic', 'unbekannt', 'inconnue', 'sans marque', 'other',
-                  'no name', 'handmade', 'custom', 'vintage', 'autre', 'unbranded/generic', 'zeta', 'zetta', 'zeta music'}
-
+REVIEW = 'visual:review'
 def urls(values):
     result = []
     for value in values:
@@ -46,15 +42,6 @@ def primary_photos(listing, soup, products, final_url):
     images = urls(images)
     if images:
         listing['_primary_photos'] = images
-
-
-def eligible_visual_brand(value):
-    value=' '.join(str(value or '').casefold().split())
-    return value in GENERIC_BRANDS or value in {
-        'unknown maker','unknown brand','brand unknown','maker unknown','unbranded violin','brandless',
-        'marque inconnue','marque non renseignée','sans marque connue','fabricant inconnu','ohne marke',
-        'marke unbekannt','hersteller unbekannt','sin marca','marca desconocida','senza marca','merkloos',
-        'marca necunoscută','fără marcă','nieznana marka','ノーブランド','メーカー不明','브랜드 없음','无品牌'}
 
 
 def candidate(item, reason=None):
@@ -87,22 +74,10 @@ def stage_cards(items):
     return len(items)
 
 
-def bound_match(item):
-    match = item.get('_visual_match') or {}
-    return (isinstance(match,dict) and match.get('version') == 1 and match.get('family') in FAMILY_NAMES
-            and match.get('item') == canonical_url(item.get('url',''))
-            and bool(match.get('photo')) and match['photo'] in item.get('_visual_verified_photos', []))
-
-
-def refresh_photo_evidence(item):
-    match = item['_visual_match']
-    fresh = urls(item.get('_primary_photos') or item.get('_native_photos') or [])
-    if not fresh or match['photo'] in fresh:
-        item['image_url'] = match['photo']
-        return True
-    retained = {k:v for k,v in item.items() if k not in ('_visual_match','_visual_verified_photos','verification','liveness')}
-    stage_cards([retained])
-    return False
+def retain_photo_review(item):
+    """Save the photo and tentative family outside the notification outbox."""
+    with DiscoveryQueue(REVIEW) as review:
+        review.put([item])
 
 
 async def fetch_photo(http, url):
@@ -139,11 +114,21 @@ async def assess(item,http,db):
         return 'closed_or_non_sale',7*86400
     if state != 'live' or availability_conflict(item,state):
         return 'unverified_stock',6*3600
+    # A retried legacy match can never establish identity on this pass.
+    item.pop('_visual_match', None)
+    item.pop('_visual_verified_photos', None)
     reason = classify(item)
     if not reason:
+        if item.get('source') == 'search' and not item.get('_primary_content_checked'):
+            from filters import has_primary_identity
+            if item.get('_query_identity_unverified') or not has_primary_identity(item):
+                return 'primary_identity_pending',6*3600
         item.update(verification=state,liveness=why)
         db.enqueue(item)
         return 'text_identified',86400
+    if reason == 'brand_conflict':
+        retain_photo_review(item)
+        return 'brand_conflict_review',86400
     if not candidate(item,reason):
         return 'ineligible',7*86400
     # Search engine thumbnails are never evidence. Only accept attributed primary
@@ -217,12 +202,8 @@ async def assess(item,http,db):
     if hints[result['index']]:
         item['_visual_match']['bridge_hint']=hints[result['index']]
     item['image_url'] = photo
-    if classify(item):
-        return 'ineligible',7*86400
-    # Usual outbox retries, checks owner feedback, and revalidates the primary offer before sending.
-    item.pop('verification',None)
-    db.enqueue(item)
-    return 'visual_queued',86400
+    retain_photo_review(item)
+    return 'photo_review',86400
 
 
 async def visual_tick():

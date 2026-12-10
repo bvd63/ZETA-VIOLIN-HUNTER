@@ -16,7 +16,7 @@ class FeedbackTests(unittest.IsolatedAsyncioTestCase):
         self.db_patch = patch('database.DB_PATH',str(Path(self.tmp.name)/'feedback.db'))
         self.db_patch.start()
         self.receipts = AlertReceipts()
-        self.item = {'url':'https://reverb.com/item/123-zeta-jazz-fusion-jv5'}
+        self.item = {'url':'https://reverb.com/item/123-zeta-jazz-fusion-jv5', 'title':'Zeta Jazz Fusion JV5'}
         self.rid = self.receipts.prepare('owner',self.item,'Zeta Jazz Fusion JV5 — used')
         self.receipts.delivered(self.rid,101,now=1000)
 
@@ -24,6 +24,15 @@ class FeedbackTests(unittest.IsolatedAsyncioTestCase):
         self.receipts.close()
         self.db_patch.stop()
         self.tmp.cleanup()
+
+    def test_not_violin_holds_exact_offer_and_sibling_reminders(self):
+        drop = self.receipts.prepare('owner',self.item,'price drop','drop:100')
+        self.receipts.delivered(drop)
+        self.receipts.feedback(self.rid,'owner','not_violin')
+        self.assertTrue(hold_reason(self.item['url']))
+        self.assertFalse(hold_reason('https://reverb.com/item/9999'))
+        self.assertFalse(self.receipts.feedback_state(self.rid,'owner')['fake'])
+        self.assertFalse(self.receipts.is_pending(drop))
 
     def test_fake_retains_example_and_survives_restart(self):
         self.assertTrue(self.receipts.feedback(self.rid,'owner','fake'))
@@ -280,7 +289,7 @@ class FeedbackTests(unittest.IsolatedAsyncioTestCase):
         self.receipts.feedback(self.rid,'owner','fake')
         self.assertFalse(await bot._send_violin(self.item,'same offer',event='drop:800'))
         bot._request.assert_not_awaited()
-        other = {'url':'https://reverb.com/item/124-zeta-jv5'}
+        other = {'url':'https://reverb.com/item/124-zeta-jv5', 'title':'Zeta JV5 violin'}
         self.assertTrue(await bot._send_violin(other,'another JV5',photo=False))
         self.assertEqual(bot._request.await_count,1)
         self.receipts.feedback(self.rid,'owner','clear_fake')

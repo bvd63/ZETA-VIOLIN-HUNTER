@@ -1,4 +1,4 @@
-"""Visual matching adds an alert route; it cannot grant availability or manufacture an identity."""
+"""Photo discovery retains leads. Phone alerts need independent instrument identity."""
 import asyncio
 import tempfile
 import unittest
@@ -68,41 +68,75 @@ class VisualTests(unittest.IsolatedAsyncioTestCase):
         with DiscoveryQueue(QUEUE) as queue:
             self.assertEqual(len(queue.claim(2)),1)
 
-    async def test_multiple_views_reach_the_existing_outbox_with_hidden_text(self):
-        from main import _deliver
-        from price_tracker import PriceTracker
+    async def test_matching_photos_with_hidden_identity_are_saved_without_phone_delivery(self):
+        from visual_search import REVIEW
         transport=httpx.MockTransport(lambda req:httpx.Response(200,json=self.api_item('live')))
         with patch('offer_verifier.public_dns',AsyncMock(return_value=True)), patch('visual_search.fetch_photo',AsyncMock(side_effect=[b'photo 1',b'photo 2'])), \
              patch('visual_model.describe',side_effect=[(v,None,None) for v in self.vectors]), patch('visual_bridge.locate',return_value=''), patch('visual_model.focused',return_value=None):
             async with httpx.AsyncClient(transport=transport) as http:
                 status,_=await assess(dict(self.item),http,self.db)
-        self.assertEqual(status,'visual_queued')
-        item=self.db.pending()[0]
-        self.assertEqual(classify(item),'')
+        self.assertEqual(status,'photo_review')
+        self.assertEqual(self.db.pending(),[])
+        with DiscoveryQueue(REVIEW) as review:
+            item, = review.claim(2)
         self.assertIn(item['image_url'],self.photos)
-        text=TelegramNotifier('test','test')._format_listing(1,item)
-        self.assertIn('MARCĂ DE VERIFICAT',text)
-        self.assertNotIn('VIOARĂ ZETA GĂSITĂ',text)
-        sent=[]
-        async def send(items):
-            sent.extend(items)
-            return items
-        notifier=AsyncMock()
-        notifier.send_listings.side_effect=send
+        self.assertEqual(classify(item),'non_zeta')
+        bot=TelegramNotifier('test','test')
+        with patch.object(bot,'_request',AsyncMock()) as api:
+            self.assertFalse(await bot._send_violin(item,'stale photo-only alert'))
+            self.assertFalse(await bot.send_price_drops([(item,{})]))
+            api.assert_not_awaited()
         self.assertFalse(self.db.was_url_alerted(self.url))
-        tracker=PriceTracker()
-        try:
-            # Unknown or a fresh SOLD state cannot escape the visual delivery guard.
-            with patch('main._verify_delivery_offer',AsyncMock(return_value=('unknown','offline'))):
-                self.assertEqual(await _deliver(notifier,self.db,tracker,[item]),0)
-            with patch('main._verify_delivery_offer',AsyncMock(return_value=('dead','sold'))):
-                self.assertEqual(await _deliver(notifier,self.db,tracker,[item]),0)
-            self.assertFalse(sent)
-            with patch('main._verify_delivery_offer',AsyncMock(return_value=('live','primary'))):
-                self.assertEqual(await _deliver(notifier,self.db,tracker,[item]),1)
-            self.assertTrue(self.db.was_url_alerted(self.url))
-        finally:
-            tracker.close()
+        item['model']='JV-204'
+        item['_primary_content_checked']=True
+        with patch('visual_search.verify_offer',AsyncMock(return_value=('live','primary'))):
+            self.assertEqual((await assess(item,None,self.db))[0],'text_identified')
+        self.assertNotIn('_visual_match',self.db.pending()[0])
+
+    async def test_reported_instruments_and_cross_brand_violins(self):
+        from visual_search import candidate
+        for title in ('Jay Turser JTG-2 Violin Shape Electric Guitar',
+                      'Ibanez AF95VLS Violin Sunburst','Romain Toutant Electric Violin',
+                      'K-Garage elektrische silent viool 4/4','5-snarige 4/4 altviool',
+                      'Höfner violin-shaped bass', 'Viola elettrica', 'Zeta JV5 electric guitar'):
+            item=dict(self.item,title=title,_visual_instrument_query=True)
+            self.assertTrue(classify(item),title)
+            self.assertFalse(candidate(item),title)
+        for title in ('Zeta JV5 violon avec étui','Zeta Jazz Fusion Violin with guitar amp',
+                      'Zeta Strados Geige','Zeta Jazz Fusion sunburst','JV-204 electric violin'):
+            self.assertEqual(classify(dict(self.item,title=title)),'',title)
+
+    async def test_genre_is_not_a_model_on_broad_violin_queries(self):
+        item=dict(self.item, _visual_instrument_query=True, description='Great for jazz fusion.')
+        self.assertEqual(classify(item),'non_zeta')
+        self.assertEqual(classify(dict(item,model='Jazz Fusion')),'')
+        self.assertEqual(classify(dict(item,model='Jazz Fusion',brand='Another maker')),'brand_conflict')
+        self.assertEqual(classify(dict(item,description='Electric violin, original Zeta Jazz Standard.')),'')
+
+    async def test_legacy_alarm_retirement_preserves_ack_and_allows_later_identity(self):
+        from alert_receipts import AlertReceipts, PHOTO_HEADING
+        r=AlertReceipts()
+        self.addCleanup(r.close)
+        old=r.prepare('owner',self.item,PHOTO_HEADING+'\nElectric violin')
+        r.delivered(old,2,now=1000)
+        self.db.record_alert(self.item,100)
+        r.push_starting(old)
+        other=dict(self.item,url='https://reverb.com/item/9999')
+        verified=r.prepare('owner',other,'Zeta Jazz Fusion JV5')
+        r.delivered(verified,3,now=1000)
+        self.assertEqual(r.retire_photo_alerts(),1)
+        self.assertEqual(r.retire_photo_alerts(),0)
+        self.assertEqual(r.conn.execute('SELECT acknowledged_at,next_reminder,push_next_attempt FROM alert_receipts WHERE id=?',(old,)).fetchone(),(None,None,None))
+        self.assertTrue(next(x for x in r.push_active('owner') if x['id']==old)['technically_closed'])
+        self.assertEqual([x['id'] for x in r.claim_due('owner',now=10**10)],[verified])
+        self.assertNotIn(old,[x['id'] for x in r.claim_push_due('owner',now=10**10)])
+        self.assertFalse(self.db.was_url_alerted(self.url))
+        self.assertTrue(r.is_pending(verified))
+        new=r.prepare('owner',dict(self.item,model='JV5'),'Confirmed by primary model')
+        self.assertNotEqual(old,new)
+        self.assertFalse(r.was_delivered(new))
+        self.db.record_alert(self.item,100)
+        self.assertTrue(self.db.was_url_alerted(self.url))
 
     async def test_later_gallery_pages_reuse_vectors_without_displacing_text_search(self):
         item=dict(self.item,_native_photos=[f'https://example.com/photo-{i}.jpg' for i in range(7)])
@@ -113,9 +147,10 @@ class VisualTests(unittest.IsolatedAsyncioTestCase):
              patch('visual_model.match_photos',side_effect=[None,{'index':6,'family':'uncertain','views':2}]):
             self.assertEqual((await assess(item,None,self.db))[0],'more_photos_pending')
             self.assertEqual(fetch.await_count,6)
-            self.assertEqual((await assess(item,None,self.db))[0],'visual_queued')
+            self.assertEqual((await assess(item,None,self.db))[0],'photo_review')
             self.assertEqual(fetch.await_count,7)
-            self.assertEqual(self.db.pending()[0]['image_url'],item['_native_photos'][6])
+            self.assertEqual(self.db.pending(),[])
+            self.assertEqual(item['image_url'],item['_native_photos'][6])
 
     async def test_index_failure_retained_and_tavily_can_recover_in_existing_allowance(self):
         from visual_discovery import index_slot,index_outcome,spare_tavily

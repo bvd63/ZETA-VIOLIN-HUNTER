@@ -216,6 +216,7 @@ OTHER_BRAND_RX = _rx([
     "fender", "fv-1", "stagg", "cantini", "cecilio", "kinglos", "glasser", "eco-ion",
     "electric violin lutherie", "evl", "vangoa",
     "jordan", "realist", "barcus berry", "barcus-berry", "skyinbow", "harley benton",
+    "ibanez", "jay turser", "k-garage", "k garage", "romain toutant electric violin",
     "3dvarius", "ted brewer", "wood violins", "gewa", "aurora violin", "eastar",
 ])
 
@@ -606,6 +607,36 @@ def is_valid_listing_url(url: str) -> bool:
     return not re.match(r"^/(?:[a-z]{2}/)?(?:search|category|categories|help|about)(?:/|$)", path)
 
 
+GENERIC_BRANDS = {'', 'unknown', 'unbranded', 'generic', 'unbekannt', 'inconnue', 'sans marque', 'other',
+                  'no name', 'handmade', 'custom', 'vintage', 'autre', 'unbranded/generic', 'zeta', 'zetta', 'zeta music'}
+
+def eligible_visual_brand(value):
+    value=' '.join(str(value or '').casefold().split())
+    return value in GENERIC_BRANDS or value in {
+        'unknown maker','unknown brand','brand unknown','maker unknown','unbranded violin','brandless',
+        'marque inconnue','marque non renseignée','sans marque connue','fabricant inconnu','ohne marke',
+        'marke unbekannt','hersteller unbekannt','sin marca','marca desconocida','senza marca','merkloos',
+        'marca necunoscută','fără marcă','nieznana marka','ノーブランド','メーカー不明','브랜드 없음','无品牌'}
+
+
+# "Violin Sunburst" describes a guitar finish. A search term, a mixed
+# category such as "violen en altviolen", or an included amp is not the item.
+WRONG_INSTRUMENT_RX = re.compile(
+    r"\b(?:guitars?|guitares?|guitarras?|gitaar|gitaren|gitarren?|chitarr[ae]|"
+    r"altviool|bratsche|cellos?|mandolins?|geigenbass|violin[- ](?:shaped? )?bass)\b"
+    r"(?![- ](?:amp(?:lifier)?s?|pedals?|cables?|stands?|cases?|straps?|processors?|strings?|picks?|(?:style[- ])?(?:pegs?|tuners?))\b)", re.I)
+
+
+def other_instrument_title(title):
+    offered = instrument_sale_title(title)
+    # A separately listed accessory or comparison cannot change the identity
+    # of the preceding violin. Do retain a guitar named before the comparison.
+    head = re.split(r"\b(?:with|incl(?:udes|uding)?|avec|met|mit|compatible with|used with)\b|\s[+]\s",
+                    offered, maxsplit=1, flags=re.I)[0]
+    return bool(WRONG_INSTRUMENT_RX.search(head) or re.search(
+        r"\b(?:electric viola|viola elettrica|viola eléctrica|alto électrique)\b", head, re.I))
+
+
 def classify(listing: dict) -> str:
     """Return "" if the listing should be alerted, otherwise a short reason
     (used for per-reason counters in main.py)."""
@@ -636,7 +667,11 @@ def classify(listing: dict) -> str:
     media_host = (urlsplit(str(listing.get("url", ""))).hostname or "").removeprefix("www.")
     if media_host in ("2dehands.be", "2ememain.be") and media_path and not title_conclusive:
         return "noise"
-    if is_other_brand(object_title):
+    if other_instrument_title(object_title):
+        return "noise"
+    if listing.get("brand_to_check"):
+        return "brand_conflict"
+    if is_other_brand(object_title) or is_other_brand(str(metadata["brand"] or "")):
         return "other_brand"
     if is_new_stock(listing, Config.CONDITION, Config.EXCLUDED_SELLERS):
         return "new_stock"
@@ -655,11 +690,18 @@ def classify(listing: dict) -> str:
             and not inventory_evidence):
         return "non_zeta"
     if not (title_conclusive or is_zeta_violin(title, body_for_noise, **metadata)):
-        if not listing.get("_visual_match"):
-            return "non_zeta"
-        from visual_search import bound_match, eligible_visual_brand
-        if not bound_match(listing) or not eligible_visual_brand(metadata["brand"]):
-            return "non_zeta"
+        return "non_zeta"
+    if listing.get('_visual_detail_check') or listing.get('_visual_instrument_query') or listing.get('_visual_match'):
+        # Generic violin searches include sellers describing jazz fusion as a genre.
+        # Only the item's declared model, a distinct code/Strados, or Zeta identity
+        # can turn a photo discovery into a phone notification.
+        declared_brand = str(metadata['brand'] or '')
+        if not eligible_visual_brand(declared_brand) and not has_zeta_brand(declared_brand):
+            return 'brand_conflict'
+        evidence = normalize_identity_text(f"{title} {desc} {metadata['brand']} {metadata['model']}")
+        if not (has_zeta_brand(evidence) or MODEL_CODE_RX.search(evidence) or STRADOS_RX.search(evidence)
+                or MODEL_NAME_RX.search(normalize_identity_text(str(metadata['model'] or '')))):
+            return 'non_zeta'
     if not is_valid_listing_url(str(listing.get("url", ""))):
         return "url"
     return ""

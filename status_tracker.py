@@ -222,6 +222,9 @@ class StatusTracker:
             status['native_mail'] = {'poll': read('native_mail:health', {}),
                                      'verification': read('native_mail:verification', {})}
             status['visual_search'] = {key:read('visual:'+key+':health',{}) for key in ('native','index','worker')}
+            if self.conn.execute("SELECT 1 FROM sqlite_master WHERE name='discovery_queue'").fetchone():
+                status['visual_search']['photo_review_saved'] = self.conn.execute(
+                    "SELECT count(*) FROM discovery_queue WHERE namespace='visual:review'").fetchone()[0]
             status['reverb_incremental'] = {'enabled':Config.REVERB_INCREMENTAL_ENABLED,'minute':15,
                                           'minutes':[0,15,30,45], 'reopened':read('reverb:recheck:health',{}),
                                           'last_attempt':read('reverb:incremental:health',{}),

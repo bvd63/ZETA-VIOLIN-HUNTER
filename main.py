@@ -346,7 +346,8 @@ async def _run_scraper_with_resilience(scraper, db: Database, price_tracker: Pri
                     # Keep all history and the stronger URL-delivery dedup.
                     reopened_reverb = (scraper.name == 'Reverb' and listing.get('_reverb_api_live') is True
                                        and listing.get('source') != 'search' and not url_delivered)
-                    if (db.is_seen(listing["id"]) and not new_auction and not reopened_reverb) or url_delivered:
+                    if (db.is_seen(listing["id"]) and not new_auction and not reopened_reverb
+                            and not db.awaiting_photo_identity(listing.get('url',''))) or url_delivered:
                         if listing.get("source") == "search":
                             to_verify.append(listing)
                             continue
@@ -466,10 +467,6 @@ async def _verify_delivery_offer(listing: dict, http) -> tuple:
     if listing.get('source') != 'search':
         listing['_direct_item_candidate'] = True
     state, reason = await verify_offer(listing, http)
-    if listing.get('_visual_match') and state == 'live':
-        from visual_search import refresh_photo_evidence
-        if not refresh_photo_evidence(listing):
-            return 'unknown','fotografiile ofertei s-au schimbat; potrivirea se verifică din nou'
     if state == 'collection':
         from discovery_queue import DiscoveryQueue
         with DiscoveryQueue('search:Collections') as queue:
@@ -582,7 +579,11 @@ async def _notification_tick() -> None:
                 for listing in db.pending():
                     if source_review_hold(listing.get('url','')):
                         continue
-                    if classify(listing):
+                    reason = classify(listing)
+                    if reason:
+                        if listing.get('_visual_match') and reason == 'non_zeta':
+                            from visual_search import retain_photo_review
+                            retain_photo_review(listing)
                         db.discard_pending(listing.get("url", ""))
                         continue
                     state, why = await _verify_delivery_offer(listing, http)
@@ -1118,6 +1119,13 @@ async def main():
         log.info("   Apify Facebook: %s | monthly reserved cap $%.2f (UTC calendar month)",
                  "configured" if ApifyFacebookScraper().is_configured() else "disabled/missing task IDs",
                  Config.APIFY_MONTHLY_LIMIT_USD)
+    # Apply before delivery, Telegram reminders or Pushover polling can start.
+    from alert_receipts import AlertReceipts
+    receipts = AlertReceipts()
+    try:
+        log.info('Unconfirmed alert retirement: %d closed; similarity matches go to review', receipts.retire_photo_alerts())
+    finally:
+        receipts.close()
     await detect_egress()
     if Config.STARTUP_DIAGNOSTICS:
         asyncio.create_task(run_reachability(), name="reachability").add_done_callback(_log_task_exception)

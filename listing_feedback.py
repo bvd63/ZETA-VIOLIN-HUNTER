@@ -36,10 +36,11 @@ def active_holds(conn=None) -> dict:
     try:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='alert_feedback'").fetchone():
             return {}
-        rows = conn.execute('''SELECT r.url FROM alert_feedback f
-            JOIN alert_receipts r ON r.id=f.receipt_id WHERE f.label='fake' ''').fetchall()
-        return {key: 'FAKE — marcat de tine; anunț păstrat pentru verificare'
-                for (url,) in rows if (key := offer_key(url))}
+        rows = conn.execute('''SELECT r.url,f.label FROM alert_feedback f
+            JOIN alert_receipts r ON r.id=f.receipt_id WHERE f.label IN ('fake','not_violin') ORDER BY f.label='fake' ''').fetchall()
+        return {key: ('FAKE — marcat de tine; anunț păstrat pentru verificare' if label == 'fake'
+                      else 'Nu e vioară — corecție pentru acest anunț')
+                for url,label in rows if (key := offer_key(url))}
     finally:
         if owned:
             conn.close()

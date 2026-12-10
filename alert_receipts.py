@@ -5,11 +5,22 @@ an alert. Old delivery history is deliberately not imported as unread.
 """
 
 import hashlib
+import logging
 import time
 from database import canonical_url, connect, delivery_url
 from config import Config
 
 OPEN_ALERT = 'NOT EXISTS (SELECT 1 FROM operator_alert_closures c WHERE c.receipt_id=alert_receipts.id)'
+
+
+PHOTO_HEADING = '⚠️🎻 <b>CANDIDAT ZETA DIN FOTOGRAFII — MARCĂ DE VERIFICAT</b>'
+PHOTO_CLOSURE = 'unconfirmed instrument identity withdrawn'
+
+
+def legacy_identity_alert(text):
+    return int(text.startswith((PHOTO_HEADING,'⚠️🎻 <b>CANDIDAT ZETA — MARCĂ DE VERIFICAT</b>'))
+               or (text.startswith('⚠️🎻 <b>CANDIDAT ZETA — PREȚ REDUS</b>') and 'Marcă declarată în anunț:' in text))
+
 
 
 class AlertReceipts:
@@ -35,6 +46,35 @@ class AlertReceipts:
             id INTEGER PRIMARY KEY, receipt_id TEXT NOT NULL, label TEXT NOT NULL,
             previous_label TEXT, updated_at REAL NOT NULL, url TEXT NOT NULL, alert_text TEXT NOT NULL)''')
         self.conn.commit()
+
+    def retire_photo_alerts(self):
+        """Close legacy photo-only alarms before the scheduler starts. Preserve history."""
+        self.conn.execute('BEGIN IMMEDIATE')
+        try:
+            self.conn.execute('CREATE TABLE IF NOT EXISTS photo_identity_rechecks (url TEXT PRIMARY KEY)')
+            self.conn.create_function('legacy_identity_alert', 1, legacy_identity_alert, deterministic=True)
+            rows = self.conn.execute(f"""SELECT id,url,text,delivered_at FROM alert_receipts
+                WHERE legacy_identity_alert(text) AND {OPEN_ALERT}""").fetchall()
+            self.conn.create_function('delivery_key', 1, delivery_url, deterministic=True)
+            now = time.time()
+            for rid, url, text, delivered in rows:
+                self.conn.execute('INSERT INTO operator_alert_closures VALUES (?,?,?)',
+                                  (rid, PHOTO_CLOSURE, now))
+                self.conn.execute('UPDATE alert_receipts SET next_reminder=NULL,push_next_attempt=NULL WHERE id=?',(rid,))
+                # Keep independent prior deliveries for the same instrument deduplicated.
+                if delivered and not self.conn.execute("""SELECT 1 FROM alert_receipts
+                    WHERE delivery_key(url)=? AND delivered_at IS NOT NULL AND NOT legacy_identity_alert(text) LIMIT 1""",
+                    (delivery_url(url),)).fetchone():
+                    self.conn.execute('INSERT OR IGNORE INTO photo_identity_rechecks VALUES (?)',(delivery_url(url),))
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+        for rid, _, text, delivered in rows:
+            title = text.splitlines()[1:2]
+            logging.getLogger(__name__).info('Unconfirmed alert retired id=%s delivered=%s reason=%s title=%s',
+                    rid, bool(delivered), 'photo' if text.startswith(PHOTO_HEADING) else 'brand conflict', title[0][:240] if title else '')
+        return len(rows)
 
     def feedback(self, receipt_id: str, chat_id: str, label: str) -> bool:
         """Owner correction, separate from identity rules and explicit reading."""
@@ -74,7 +114,7 @@ class AlertReceipts:
                     self.conn.execute('INSERT INTO alert_feedback_history(receipt_id,label,previous_label,updated_at,url,alert_text) VALUES (?,?,?,?,?,?)',
                                       (receipt_id,label,previous[0] if previous else None,now,url,text))
                     self.conn.execute('INSERT OR REPLACE INTO alert_feedback VALUES (?,?,?)',(receipt_id,label,now))
-                if label in ('fake','ended') and offer_key(url):
+                if label in ('fake','ended','not_violin') and offer_key(url):
                     self.conn.execute('''UPDATE alert_receipts SET next_reminder=NULL,push_next_attempt=NULL
                         WHERE chat_id=? AND feedback_offer_key(url)=?''',(str(chat_id),offer_key(url)))
                     # Sibling price-drop alarms may already be active remotely.
@@ -99,7 +139,7 @@ class AlertReceipts:
         if not row:
             return {}
         return {'url':row[0], 'acknowledged':row[1] is not None,
-                'fake':bool(hold_reason(row[0],active_holds(self.conn)))}
+                'fake':hold_reason(row[0],active_holds(self.conn)).startswith('FAKE')}
 
     def prepare(self, chat_id: str, listing: dict, text: str, event: str = "new") -> str:
         from facebook_discovery import item_id
@@ -119,6 +159,9 @@ class AlertReceipts:
                 if item_id(old_url) == identifier and old_id in (receipt_id, receipt_key(canonical_url(old_url))):
                     receipt_id = old_id
                     break
+        if self.conn.execute('SELECT 1 FROM operator_alert_closures WHERE receipt_id=? AND reason=?',
+                             (receipt_id,PHOTO_CLOSURE)).fetchone():
+            receipt_id = hashlib.sha256((receipt_id + '|verified-identity').encode()).hexdigest()[:24]
         now = time.time()
         self.conn.execute("""INSERT INTO alert_receipts (id,chat_id,url,text,created_at,push_next_attempt)
             VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET text=excluded.text""",

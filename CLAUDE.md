@@ -3,6 +3,10 @@
 > Single source of truth for every AI coding session on this repo.
 > Read this file BEFORE writing any code.
 
+## December 10 — photo-only false alerts
+
+Railway delivered guitar, viola and other-maker listings from broad electric violin searches. Keep searches and the photo worker; store similarity matches in silent review. Primary instrument identity is required for delivery and price drops. Previously issued photo-only receipts are technically closed before the scheduler starts. Check both the nine reported Telegram receipts starting at 15:29 EET and masked positive/negative controls before reporting the outcome.
+
 ## December 5 — Facebook Marketplace in the US and Canada
 
 The separate national worker rotates 665 localities and revisits markets with evidence of a recent Zeta sale, a relevant Marketplace listing, or a fiddle community. See [national search, funding and evidence](docs/apify-facebook.md#us-and-canadian-marketplace-sweep). Geographic plans, submitted targets, attributed cards, verification and delivery are distinct observations. Inspect the private status and worker logs before reporting actual coverage.

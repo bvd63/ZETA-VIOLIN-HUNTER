@@ -144,6 +144,7 @@ class Database:
         columns = {row[1] for row in self.conn.execute("PRAGMA table_info(delivered_urls)")}
         if "auction_end" not in columns:
             self.conn.execute("ALTER TABLE delivered_urls ADD COLUMN auction_end TEXT DEFAULT ''")
+        self.conn.execute('CREATE TABLE IF NOT EXISTS photo_identity_rechecks (url TEXT PRIMARY KEY)')
         # Upgrade existing alert records without resetting dedup history.
         for listing_id, url, at in self.conn.execute("SELECT id, url, alerted_at FROM alerts"):
             if url:
@@ -244,6 +245,7 @@ class Database:
             url = canonical_url(listing.get("url", ""))
             self.conn.execute("INSERT OR REPLACE INTO delivered_urls (url, listing_id, delivered_at, auction_end) VALUES (?, ?, ?, ?)",
                               (delivery_url(listing.get('url', '')), listing.get("id", ""), datetime.utcnow().isoformat(), listing.get("auction_end", "")))
+            self.conn.execute("DELETE FROM photo_identity_rechecks WHERE url=?", (delivery_url(listing.get("url","")),))
             self.conn.execute("DELETE FROM pending_alerts WHERE url = ?", (url,))
             self.conn.commit()
         except Exception as e:
@@ -256,9 +258,15 @@ class Database:
             log.warning(f"alerted lookup error: {e}")
             return False
 
+    def awaiting_photo_identity(self, url):
+        return bool(self.conn.execute('SELECT 1 FROM photo_identity_rechecks WHERE url=?',
+                                      (delivery_url(url),)).fetchone())
+
     def was_url_alerted(self, url: str, auction_end: str = "") -> bool:
         canonical = delivery_url(url)
         row = self.conn.execute("SELECT auction_end,delivered_at FROM delivered_urls WHERE url = ?", (canonical,)).fetchone()
+        if self.awaiting_photo_identity(url):
+            return False
         if row and reverb_reopening_after(canonical,row[1],self.conn):
             return False
         if not row:
