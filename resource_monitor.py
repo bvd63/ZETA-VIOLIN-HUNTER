@@ -71,6 +71,24 @@ def apify_auxiliary_capacity(conn, account: dict, now=None) -> dict:
         return {'state': 'unverified', 'reason': 'account or ledger inputs unavailable'}
 
 
+def apify_paused_until(account: dict, now=None):
+    """End of the billing cycle when the account's own ceiling already refuses runs.
+
+    Needs a fresh authenticated reading: a stale or incomplete one never pauses
+    the scheduled search, and a new billing cycle ends the pause by itself.
+    """
+    now = now or datetime.now(timezone.utc)
+    try:
+        end = datetime.fromisoformat(account['usage_cycle']['endAt'].replace('Z', '+00:00'))
+        ceiling, usage, checked = (account[k] for k in ('account_usage_ceiling_usd', 'usage_usd', 'checked'))
+        if any(type(v) not in (int, float) or not math.isfinite(v) for v in (ceiling, usage, checked)):
+            return None
+        fresh = not account.get('error') and now.timestamp() - 12 * 3600 < checked <= now.timestamp()
+        return end if fresh and now < end <= now + timedelta(days=32) and usage >= ceiling else None
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
 def apify_forecast(account: dict, now=None) -> dict:
     """Upper-bound scheduled costs, not a prediction of actual charges/balance."""
     now = now or datetime.now(timezone.utc)
@@ -252,7 +270,14 @@ def warning_events(data: dict) -> list:
             result.append((f"{name}:access:{row['health']['error']}",
                            f"{name.title()}: ultimul acces a eșuat ({row['health']['error']})."))
     account = data.get("apify_account", {})
-    if not account.get("error") and account.get("checked", 0) > time.time() - 12 * 3600:
+    paused = apify_paused_until(account)
+    if paused:
+        local = (paused + timedelta(seconds=1)).astimezone(ZoneInfo(Config.SEARCH_TIMEZONE))
+        result.append(('apify:facebook:paused:' + paused.date().isoformat(),
+            f"Căutarea directă Facebook Marketplace este OPRITĂ până la {local:%d.%m.%Y}: contul Apify a atins plafonul de "
+            f"${account['account_usage_ceiling_usd']:.2f} (consum ${account['usage_usd']:.2f}). Anunțurile Facebook mai pot apărea "
+            "doar prin motoarele de căutare. Se reia singură la reînnoire sau după ce mărești plafonul în contul Apify."))
+    elif not account.get("error") and account.get("checked", 0) > time.time() - 12 * 3600:
         forecast = data.get('apify_forecast') or apify_forecast(account)
         if forecast.get('cap_above_included_usd', 0) > 0:
             result.append(('apify:forecast:included',
@@ -344,7 +369,7 @@ def text() -> str:
     lines.append(f'Plan la 31 zile: Brave {brave} cereri; Tavily {tavily} credite; Exa ≤ ${exa:.2f}. '
                  'Apify: costurile confirmate înlocuiesc rezervările; cele incerte rămân integral rezervate.')
     lines += [html.escape(s) for s in warnings(data)]
-    return "\n".join(lines)[:3900]
+    return "\n".join(lines)
 
 
 async def tick(notifier) -> None:

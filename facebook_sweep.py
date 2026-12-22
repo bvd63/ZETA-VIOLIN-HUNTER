@@ -110,14 +110,15 @@ def pilot_capacity(conn, account, now):
         WHERE j.created>=? OR (c.run_id IS NULL AND j.created>=?)
         OR (c.run_id IS NOT NULL AND coalesce(d.changed,c.checked,?)>=?)""",
         (checked, start.timestamp()-7*86400, checked, checked)).fetchone()[0]
-    # Keep three days of scheduled Facebook work available. The broader
-    # full-cycle forecast still applies to every unapproved automatic extension.
+    # Scheduled Facebook work keeps its share until the cycle ends. A three-day
+    # reserve let the December 5 pilot spend USD 3.53 in one day; the account
+    # ceiling then stopped every scheduled search from December 15 to January 4.
     daily = Config.RUNS_PER_DAY * (Config.APIFY_DISCOVERY_CAP_USD + Config.APIFY_DETAILS_CAP_USD
                                    + (Config.APIFY_REGIONAL_CAP_USD if Config.APIFY_REGIONAL_ENABLED else 0))
     if Config.APIFY_LEBONCOIN_ENABLED:
         from scrapers.apify_leboncoin import CAP as leboncoin_cap
         daily += Config.RUNS_PER_DAY * leboncoin_cap
-    return ceiling - usage - micro/1_000_000 - 3*daily
+    return ceiling - usage - micro/1_000_000 - math.ceil((end.timestamp()-now)/86400)*daily
 
 
 def reserve_batch(conn, targets, cursor, now, report=None):

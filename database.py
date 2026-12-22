@@ -7,6 +7,7 @@ opens per cycle never raise "database is locked".
 
 import os
 import sqlite3
+import time
 import json
 import logging
 from datetime import datetime, timedelta
@@ -145,6 +146,9 @@ class Database:
         if "auction_end" not in columns:
             self.conn.execute("ALTER TABLE delivered_urls ADD COLUMN auction_end TEXT DEFAULT ''")
         self.conn.execute('CREATE TABLE IF NOT EXISTS photo_identity_rechecks (url TEXT PRIMARY KEY)')
+        # Unresolved outbox rows wait here instead of being re-read every minute.
+        self.conn.execute('''CREATE TABLE IF NOT EXISTS pending_retry (
+            url TEXT PRIMARY KEY, attempts INTEGER NOT NULL, next_attempt REAL NOT NULL)''')
         # Upgrade existing alert records without resetting dedup history.
         for listing_id, url, at in self.conn.execute("SELECT id, url, alerted_at FROM alerts"):
             if url:
@@ -247,6 +251,7 @@ class Database:
                               (delivery_url(listing.get('url', '')), listing.get("id", ""), datetime.utcnow().isoformat(), listing.get("auction_end", "")))
             self.conn.execute("DELETE FROM photo_identity_rechecks WHERE url=?", (delivery_url(listing.get("url","")),))
             self.conn.execute("DELETE FROM pending_alerts WHERE url = ?", (url,))
+            self.conn.execute("DELETE FROM pending_retry WHERE url = ?", (url,))
             self.conn.commit()
         except Exception as e:
             log.warning(f"alert record error: {e}")
@@ -309,11 +314,36 @@ class Database:
             (canonical_url(listing.get("url", "")), json.dumps(listing, ensure_ascii=False, default=str), datetime.utcnow().isoformat()))
         self.conn.commit()
 
-    def pending(self, limit: int = 30) -> list:
+    def _pending_rows(self, selection: str, key: str, limit: int, due: bool) -> list:
+        """Least recently deferred first: a stuck offer cannot fill the batch."""
         from source_review import bind
         bind(self.conn,include_ended=True)
-        rows = self.conn.execute("SELECT payload FROM pending_alerts WHERE url NOT LIKE 'drop:%' AND NOT source_review_held(url) ORDER BY queued_at LIMIT ?", (limit,)).fetchall()
-        return [json.loads(row[0]) for row in rows]
+        rows = self.conn.execute(f"""SELECT p.url,p.payload FROM pending_alerts p
+            LEFT JOIN pending_retry r ON r.url=p.url
+            WHERE {selection} AND NOT source_review_held({key}) AND (? OR coalesce(r.next_attempt,0)<=?)
+            ORDER BY coalesce(r.next_attempt,0), p.queued_at LIMIT ?""", (not due, time.time(), limit)).fetchall()
+        result = []
+        for url, payload in rows:
+            try:
+                result.append(json.loads(payload))
+            except ValueError:
+                log.error("Unreadable outbox payload deferred: %s", url)
+                self._defer(url)
+        return result
+
+    def pending(self, limit: int = 30, *, due: bool = False) -> list:
+        return self._pending_rows("p.url NOT LIKE 'drop:%'", "p.url", limit, due)
+
+    def _defer(self, key: str) -> None:
+        """2, 4, 8 ... 60 minutes. The offer itself is never removed."""
+        row = self.conn.execute("SELECT attempts FROM pending_retry WHERE url=?", (key,)).fetchone()
+        attempts = (row[0] if row else 0) + 1
+        self.conn.execute("INSERT OR REPLACE INTO pending_retry VALUES (?,?,?)",
+                          (key, attempts, time.time() + min(3600, 60 * 2 ** min(attempts, 6))))
+        self.conn.commit()
+
+    def defer_pending(self, url: str, *, drop: bool = False) -> None:
+        self._defer(("drop:" if drop else "") + canonical_url(url))
 
     def enqueue_price_drop(self, listing: dict, info: dict) -> None:
         self.conn.execute("INSERT OR REPLACE INTO pending_alerts VALUES (?, ?, ?)",
@@ -321,19 +351,19 @@ class Database:
              json.dumps({"listing": listing, "info": info}, ensure_ascii=False, default=str), datetime.utcnow().isoformat()))
         self.conn.commit()
 
-    def pending_price_drops(self, limit: int = 30) -> list:
-        from source_review import bind
-        bind(self.conn,include_ended=True)
-        rows = self.conn.execute("SELECT payload FROM pending_alerts WHERE url LIKE 'drop:%' AND NOT source_review_held(substr(url,6)) ORDER BY queued_at LIMIT ?", (limit,)).fetchall()
-        data = [json.loads(row[0]) for row in rows]
+    def pending_price_drops(self, limit: int = 30, *, due: bool = False) -> list:
+        data = self._pending_rows("p.url LIKE 'drop:%'", "substr(p.url,6)", limit, due)
         return [(entry["listing"], entry["info"]) for entry in data]
 
     def finish_price_drop(self, url: str) -> None:
-        self.conn.execute("DELETE FROM pending_alerts WHERE url = ?", ("drop:" + canonical_url(url),))
-        self.conn.commit()
+        self._remove_pending("drop:" + canonical_url(url))
 
     def discard_pending(self, url: str) -> None:
-        self.conn.execute("DELETE FROM pending_alerts WHERE url = ?", (canonical_url(url),))
+        self._remove_pending(canonical_url(url))
+
+    def _remove_pending(self, key: str) -> None:
+        self.conn.execute("DELETE FROM pending_alerts WHERE url = ?", (key,))
+        self.conn.execute("DELETE FROM pending_retry WHERE url = ?", (key,))
         self.conn.commit()
 
     def recent_alerts(self, days: int = 60) -> list:

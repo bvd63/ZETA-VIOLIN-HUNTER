@@ -8,6 +8,7 @@ import asyncio
 import logging
 import httpx
 import html
+import re
 import time
 from urllib.parse import urlsplit, urlunsplit
 from datetime import datetime
@@ -74,6 +75,22 @@ class TelegramNotifier:
             "text": text, "parse_mode": "HTML", "disable_web_page_preview": False,
             "disable_notification": silent,
         })
+
+    async def send_long(self, text: str, *, silent: bool = False) -> bool:
+        """Split between lines: a cut inside a tag or a link makes Telegram refuse
+        the whole message, and a plain cut hides the remaining sources."""
+        parts, current = [], ""
+        for line in text.split("\n"):
+            line = line if len(line) <= 3900 else html.escape(html.unescape(re.sub(r"<[^>]*>", "", line))[:3000])
+            if current and len(current) + len(line) + 1 > 3900:
+                parts.append(current)
+                current = ""
+            current = current + "\n" + line if current else line
+        parts.append(current)
+        ok = True
+        for part in parts:
+            ok = await self.send(part, silent=silent) and ok
+        return ok
 
     async def send_photo(self, image_url: str, caption: str) -> bool:
         return await self._post("sendPhoto", {
@@ -394,7 +411,7 @@ class TelegramNotifier:
             lines.append(f"\n📊 Prețuri urmărite: {price_stats['total_tracked']} · medie ${price_stats.get('avg_usd', 0):,.0f} "
                          f"· min ${price_stats.get('min_usd', 0):,.0f} · max ${price_stats.get('max_usd', 0):,.0f}")
         lines.append(f"🕒 {datetime.utcnow():%Y-%m-%d %H:%M} UTC")
-        return await self.send("\n".join(lines)[:3900])
+        return await self.send_long("\n".join(lines))
 
     def _normalize_url(self, raw_url: str) -> str:
         if not raw_url:

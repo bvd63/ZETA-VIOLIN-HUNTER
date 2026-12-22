@@ -84,12 +84,27 @@ class TelegramCommands:
                         continue
                     updates = resp.json().get("result", [])
                     for update in updates:
-                        await self._dispatch(update)
+                        await self._dispatch_guarded(update)
                         self.offset = max(self.offset, int(update["update_id"]) + 1)
                         self._save_offset()
                 except Exception as e:
                     log.warning("Telegram polling error (%s)", type(e).__name__)
                     await asyncio.sleep(15)
+
+    async def _dispatch_guarded(self, update: dict) -> None:
+        """A failing command must not block every later button press.
+
+        Without this, getUpdates returns the same update forever and «Am văzut»
+        never reaches the database. Transient failures still get three tries.
+        """
+        for attempt in range(1, 4):
+            try:
+                return await self._dispatch(update)
+            except Exception as exc:
+                log.error("Telegram update %s failed (%s, attempt %s/3)", update.get("update_id"),
+                          type(exc).__name__, attempt, exc_info=attempt == 3)
+                if attempt < 3:
+                    await asyncio.sleep(attempt)
 
     async def _dispatch(self, update: dict) -> None:
         if update.get("callback_query"):
@@ -143,12 +158,12 @@ class TelegramCommands:
             await self.notifier.send("🔍 Pornesc căutarea acum. Durează 1-3 minute, alertele vin pe măsură ce apar.")
             asyncio.create_task(self._search_and_report())
         elif cmd == "/status":
-            await self.notifier.send(self._status_text())
+            await self.notifier.send_long(self._status_text())
         elif cmd in ("/resurse", "/resources"):
             from resource_monitor import text as resource_text
-            await self.notifier.send(resource_text())
+            await self.notifier.send_long(resource_text())
         elif cmd in ("/active", "/activ", "/live"):
-            await self.notifier.send(self._active_text())
+            await self.notifier.send_long(self._active_text())
         elif cmd in ("/verifica", "/verify"):
             parts = text.split(maxsplit=1)
             if len(parts) < 2:
@@ -239,7 +254,7 @@ class TelegramCommands:
             if rejected:
                 lines.append("  Filtre: " + html.escape(", ".join(f"{reason}={count}" for reason, count in rejected.items()))[:180])
         lines.append(f"🕒 {datetime.utcnow():%Y-%m-%d %H:%M} UTC")
-        return "\n".join(lines)[:3900]
+        return "\n".join(lines)
 
     def _active_text(self) -> str:
         db = self.database_factory()
@@ -253,4 +268,4 @@ class TelegramCommands:
         for r in rows[:25]:
             lines.append(f"• {html.escape(r['title'][:60])} — {html.escape(r['price'])} "
                          f"[{html.escape(r['platform'][:20])}]\n  {html.escape(r['url'])}")
-        return "\n".join(lines)[:3900]
+        return "\n".join(lines)

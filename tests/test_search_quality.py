@@ -9,7 +9,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -25,6 +25,11 @@ from work_context import spending_scope, work_kind
 from discovery_queue import DiscoveryQueue
 from offer_verifier import inspect_page, is_item_url
 from scrapers.apify_facebook import ApifyFacebookScraper, normalize, store as fb_store
+
+# Relative on purpose: a literal sale date expires, then CI and the Railway
+# predeploy gate both refuse every later release.
+FUTURE_SALE = datetime.now(timezone.utc) + timedelta(days=60)
+FUTURE_SALE_TEXT = f'{FUTURE_SALE.day}th {FUTURE_SALE:%B %Y}'
 
 LIST_URL = 'https://www.mercatinomusicale.com/mm/s_violini-viole_kw+violino+zeta+jazz+fusion-rp6-ct65.html'
 ITEM_URL = 'https://www.mercatinomusicale.com/mm/a_zeta-jv5_id12345.html'
@@ -599,10 +604,10 @@ class QualityTests(unittest.TestCase):
     def test_gardiner_published_future_lot_is_live_and_past_unsold_is_closed(self):
         url='https://www.musicalinstrument-auctions.co.uk/sale/80/2401/zeta'
         item={**violin(),'url':url}
-        page='<main><h1>Zeta Jazz Fusion JV5</h1><p>Used violin</p><p>Estimate: £2000-4000</p><p>Sale Date: 12th December 2026</p></main>'
+        page=f'<main><h1>Zeta Jazz Fusion JV5</h1><p>Used violin</p><p>Estimate: £2000-4000</p><p>Sale Date: {FUTURE_SALE_TEXT}</p></main>'
         self.assertEqual(inspect_page(item,page,200,url)[0],'live')
         self.assertNotIn('auction_end',item)  # never invent a precise close time
-        self.assertEqual(inspect_page({**violin(),'url':url},page.replace('2026','2024'),200,url)[0],'dead')
+        self.assertEqual(inspect_page({**violin(),'url':url},page.replace(str(FUTURE_SALE.year),str(FUTURE_SALE.year-2)),200,url)[0],'dead')
 
     def test_gardiner_indexed_hammer_price_stays_with_its_sale_and_lot(self):
         from offer_verifier import (availability_conflict, indexed_closed_reason,
@@ -1272,7 +1277,7 @@ class QueueFlowTests(unittest.IsolatedAsyncioTestCase):
         scraper=GardinerHoulgateScraper();scraper.reset_health()
         original=scraper.make_client
         def fail(request): raise httpx.ConnectError('fixture',request=request)
-        page='<h1>Upcoming Auctions</h1><section><h3>Music</h3><p>Sale Date: 11th December 2026</p><p>Preview available soon.</p></section>'
+        page=f'<h1>Upcoming Auctions</h1><section><h3>Music</h3><p>Sale Date: {FUTURE_SALE_TEXT}</p><p>Preview available soon.</p></section>'
         browser=SimpleNamespace(fetch=AsyncMock(return_value=(200,page)))
         context=AsyncMock();context.__aenter__.return_value=browser
         with patch.object(scraper,'make_client',side_effect=lambda **kw:original(transport=httpx.MockTransport(fail),**kw)), \
@@ -1287,7 +1292,7 @@ class QueueFlowTests(unittest.IsolatedAsyncioTestCase):
         from scrapers.gardiner import GardinerHoulgateScraper
         scraper=GardinerHoulgateScraper();scraper.reset_health()
         original=scraper.make_client
-        calendar='<h1>Upcoming Auctions</h1><div><h3>Music</h3><p>Sale Date: 11th December 2026</p><a href="/sale/80/music">Catalogue</a></div>'
+        calendar=f'<h1>Upcoming Auctions</h1><div><h3>Music</h3><p>Sale Date: {FUTURE_SALE_TEXT}</p><a href="/sale/80/music">Catalogue</a></div>'
         catalog=''.join(f'<a href="/sale/80/{i}/lot">Instrument {i}</a>' for i in range(20))+'<a href="/sale/80/21/zeta">Zeta JV5</a>'
         def reply(request):
             path=request.url.path
@@ -1295,7 +1300,7 @@ class QueueFlowTests(unittest.IsolatedAsyncioTestCase):
             elif path=='/sale/80/music': text=catalog
             else:
                 name='Zeta JV5' if '/21/' in path else 'Instrument'
-                text=f'<h1>{name}</h1><p>Used violin</p><p>Estimate: £1000</p><p>Sale Date: 11th December 2026</p>'
+                text=f'<h1>{name}</h1><p>Used violin</p><p>Estimate: £1000</p><p>Sale Date: {FUTURE_SALE_TEXT}</p>'
             return httpx.Response(200,text=text)
         with patch.object(scraper,'make_client',side_effect=lambda **kw:original(transport=httpx.MockTransport(reply),**kw)):
             results=await scraper.search()

@@ -86,9 +86,9 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
                     with self.assertRaises(ReaderUnavailable):await fetch(ITEM,c)
             self.assertEqual(count,2 if valid else 1)
         self.assertEqual(used('gumtree_reader'),5)
-        async def slow(r):await asyncio.sleep(1)
+        async def slow(r):await asyncio.sleep(5)
         async with httpx.AsyncClient(transport=httpx.MockTransport(slow)) as c:
-            with self.assertRaises(ReaderUnavailable):await fetch(SEARCH,c,timeout=.02)
+            with self.assertRaises(ReaderUnavailable):await fetch(SEARCH,c,timeout=.4)
         self.assertEqual(used('gumtree_reader'),6)
 
     async def test_atomic_protected_capacity_and_independent_willhaben_allowance(self):

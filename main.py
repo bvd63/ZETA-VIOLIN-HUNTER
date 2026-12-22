@@ -95,11 +95,13 @@ DROP_REASON_LABELS = {
     "liveness_deferred": "search-hit deferred to next cycle (liveness budget)",
     "availability_conflict": "indexed sold status; retained for primary availability recheck",
     "source_review": "source quarantined by owner; candidate retained without notifications",
+    "malformed": "unreadable (kept out of the batch, other results continue)",
     "duplicate_flagged": "flagged as possible duplicate (still sent)",
 }
 MAX_LIVENESS_CHECKS = 60      # per scraper per cycle
 LIVENESS_CONCURRENCY = 6
 LIVENESS_TIMEOUT_SEC = 180
+OUTBOX_OFFER_TIMEOUT_SEC = 90  # one hanging marketplace page cannot hold every saved alert
 DEAD_CACHE_DAYS = 7
 
 
@@ -300,71 +302,86 @@ async def _run_scraper_with_resilience(scraper, db: Database, price_tracker: Pri
                 seen_in_run = set()
                 recent_alerts = db.recent_alerts(days=60)
 
-                if getattr(scraper, 'search_engine', False):
-                    from facebook_discovery import seed_detail_candidates
-                    seeded = seed_detail_candidates(listings)
-                    if seeded:
-                        log.info('   %s public Facebook leads queued for existing detail budget', seeded)
-
-                from visual_search import stage_cards
-                stage_cards(listings)
+                # Side queues for photos and Facebook details never block the text route.
+                try:
+                    if getattr(scraper, 'search_engine', False):
+                        from facebook_discovery import seed_detail_candidates
+                        seeded = seed_detail_candidates(listings)
+                        if seeded:
+                            log.info('   %s public Facebook leads queued for existing detail budget', seeded)
+                    from visual_search import stage_cards
+                    stage_cards(listings)
+                except Exception as exc:
+                    log.error("Side queue for %s unavailable (%s); search continues", scraper.name, type(exc).__name__)
                 for listing in listings:
-                    remember_indexed_closed(listing)
-                    record_candidate(listing, 'discovered', discovery_source=scraper.name)
-                    reason = classify(listing)
-                    native_clue = has_zeta_signal(str(listing.get('title') or '') + ' ' +
-                                                  str(listing.get('description') or '')) or listing.get('_query_identity_unverified') is True
-                    if ((reason == "non_zeta" and (listing.get("source") == "search" or native_clue))
-                            or (not reason and listing.get('_query_identity_unverified') is True)
-                            or incomplete_pickup_card(listing, reason)):
-                        # Native cards can be as incomplete as index snippets.
-                        # Preserve provenance and require primary-page identity;
-                        # a blocked bare brand/model card must never alert alone.
-                        if listing.get('source') != 'search':
-                            listing['_native_card_source'] = listing.get('source') or scraper.name
-                            listing['_direct_item_candidate'] = True
-                            listing['source'] = 'search'
-                        listing["_discovery_priority"] = detail_priority(listing)
-                        reason = None
-                    if reason:
-                        record_candidate(listing, 'rejected', reason)
-                        dropped[reason] = dropped.get(reason, 0) + 1
-                        log.debug(f"   drop[{reason}] {listing.get('title', '')[:70]}")
-                        continue
-                    if listing.get("source") == "search" and db.dead_recently(listing["id"], DEAD_CACHE_DAYS, url=listing.get("url", "")):
-                        dropped["dead_cached"] = dropped.get("dead_cached", 0) + 1
-                        continue
-                    if listing["id"] in seen_in_run:
-                        continue
-                    seen_in_run.add(listing["id"])
-                    if listing.get("source") != "search":
-                        db.touch_active(listing)  # still live on its platform this cycle
-                    url_delivered = db.was_url_alerted(listing.get("url", ""), listing.get("auction_end", ""))
-                    new_auction = bool(listing.get("auction_end")) and not url_delivered
-                    # A primary Reverb LIVE response can reopen an item whose
-                    # old terminal check marked it seen without ever delivering.
-                    # Keep all history and the stronger URL-delivery dedup.
-                    reopened_reverb = (scraper.name == 'Reverb' and listing.get('_reverb_api_live') is True
-                                       and listing.get('source') != 'search' and not url_delivered)
-                    if (db.is_seen(listing["id"]) and not new_auction and not reopened_reverb
-                            and not db.awaiting_photo_identity(listing.get('url',''))) or url_delivered:
-                        if listing.get("source") == "search":
-                            to_verify.append(listing)
+                    # One malformed card must not discard the source's other results.
+                    try:
+                        for field in ("title", "description", "price", "location", "url", "condition"):
+                            value = listing.get(field)
+                            if isinstance(value, (int, float)):
+                                listing[field] = str(value)
+                            elif value is not None and not isinstance(value, str):
+                                raise TypeError(f"{field} is {type(value).__name__}")
+                        remember_indexed_closed(listing)
+                        record_candidate(listing, 'discovered', discovery_source=scraper.name)
+                        reason = classify(listing)
+                        native_clue = has_zeta_signal(str(listing.get('title') or '') + ' ' +
+                                                      str(listing.get('description') or '')) or listing.get('_query_identity_unverified') is True
+                        if ((reason == "non_zeta" and (listing.get("source") == "search" or native_clue))
+                                or (not reason and listing.get('_query_identity_unverified') is True)
+                                or incomplete_pickup_card(listing, reason)):
+                            # Native cards can be as incomplete as index snippets.
+                            # Preserve provenance and require primary-page identity;
+                            # a blocked bare brand/model card must never alert alone.
+                            if listing.get('source') != 'search':
+                                listing['_native_card_source'] = listing.get('source') or scraper.name
+                                listing['_direct_item_candidate'] = True
+                                listing['source'] = 'search'
+                            listing["_discovery_priority"] = detail_priority(listing)
+                            reason = None
+                        if reason:
+                            record_candidate(listing, 'rejected', reason)
+                            dropped[reason] = dropped.get(reason, 0) + 1
+                            log.debug(f"   drop[{reason}] {listing.get('title', '')[:70]}")
                             continue
-                        # Price-drop re-alerts only for instruments the owner actually received
-                        if db.was_alerted(listing["id"]):
-                            info = price_tracker.update_price(listing)
-                            if info:
-                                db.enqueue_price_drop(listing, info)
-                                drops.append((listing, info))
-                        continue
-                    if listing.get("source") == "search":
-                        if db.dead_recently(listing["id"], DEAD_CACHE_DAYS, url=listing.get("url", "")):
+                        if listing.get("source") == "search" and db.dead_recently(listing["id"], DEAD_CACHE_DAYS, url=listing.get("url", "")):
                             dropped["dead_cached"] = dropped.get("dead_cached", 0) + 1
                             continue
-                        to_verify.append(listing)
-                        continue
-                    new_listings.append(listing)
+                        if listing["id"] in seen_in_run:
+                            continue
+                        seen_in_run.add(listing["id"])
+                        if listing.get("source") != "search":
+                            db.touch_active(listing)  # still live on its platform this cycle
+                        url_delivered = db.was_url_alerted(listing.get("url", ""), listing.get("auction_end", ""))
+                        new_auction = bool(listing.get("auction_end")) and not url_delivered
+                        # A primary Reverb LIVE response can reopen an item whose
+                        # old terminal check marked it seen without ever delivering.
+                        # Keep all history and the stronger URL-delivery dedup.
+                        reopened_reverb = (scraper.name == 'Reverb' and listing.get('_reverb_api_live') is True
+                                           and listing.get('source') != 'search' and not url_delivered)
+                        if (db.is_seen(listing["id"]) and not new_auction and not reopened_reverb
+                                and not db.awaiting_photo_identity(listing.get('url',''))) or url_delivered:
+                            if listing.get("source") == "search":
+                                to_verify.append(listing)
+                                continue
+                            # Price-drop re-alerts only for instruments the owner actually received
+                            if db.was_alerted(listing["id"]):
+                                info = price_tracker.update_price(listing)
+                                if info:
+                                    db.enqueue_price_drop(listing, info)
+                                    drops.append((listing, info))
+                            continue
+                        if listing.get("source") == "search":
+                            if db.dead_recently(listing["id"], DEAD_CACHE_DAYS, url=listing.get("url", "")):
+                                dropped["dead_cached"] = dropped.get("dead_cached", 0) + 1
+                                continue
+                            to_verify.append(listing)
+                            continue
+                        new_listings.append(listing)
+                    except Exception as exc:
+                        dropped["malformed"] = dropped.get("malformed", 0) + 1
+                        log.error("Listing from %s could not be processed (%s): %.120s", scraper.name,
+                                  type(exc).__name__, listing.get("url", "") if isinstance(listing, dict) else "")
 
                 if to_verify or getattr(scraper, "search_engine", False):
                     namespace = "search:" + scraper.name
@@ -575,47 +592,71 @@ async def _notification_tick() -> None:
         db, prices = Database(), PriceTracker()
         try:
             # Recovery should not depend on finding the same instrument again.
-            async with httpx.AsyncClient(timeout=15, follow_redirects=True) as http:
-                for listing in db.pending():
-                    if source_review_hold(listing.get('url','')):
-                        continue
-                    reason = classify(listing)
-                    if reason:
-                        if listing.get('_visual_match') and reason == 'non_zeta':
-                            from visual_search import retain_photo_review
-                            retain_photo_review(listing)
-                        db.discard_pending(listing.get("url", ""))
-                        continue
-                    state, why = await _verify_delivery_offer(listing, http)
-                    if state in ("dead", "non_sale"):
-                        db.discard_pending(listing.get("url", ""))
-                        continue
-                    if classify(listing):
-                        db.discard_pending(listing.get("url", ""))
-                        continue
-                    if _needs_primary_identity(listing, state) or availability_conflict(listing,state):
-                        continue  # keep pending; a search snippet is not item proof
-                    listing["verification"], listing["liveness"] = state, why
-                    await _deliver(notifier, db, prices, [listing])
-                for listing, info in db.pending_price_drops():
-                    if source_review_hold(listing.get('url','')):
-                        continue
-                    if classify(listing):
-                        db.finish_price_drop(listing.get("url", ""))
-                        continue
-                    state, _ = await _verify_delivery_offer(listing, http)
-                    if state in ("dead", "non_sale") or classify(listing):
-                        db.finish_price_drop(listing.get("url", ""))
-                        continue
-                    if _needs_primary_identity(listing, state) or availability_conflict(listing,state):
-                        continue
-                    if await notifier.send_price_drops([(listing, info)]):
-                        db.finish_price_drop(listing.get("url", ""))
+            await _retry_outbox(notifier, db, prices, due=True)
         except Exception:
             log.exception("Telegram queued delivery retry failed")
         finally:
             prices.close()
             db.close()
+
+
+async def _retry_outbox(notifier, db: Database, prices: PriceTracker, *, due: bool) -> int:
+    """Verify and send saved offers, then saved price drops.
+
+    Each row stands alone: an unreadable offer or a page that crashes its parser
+    is deferred, and neither the remaining offers nor the search cycle stop.
+    """
+    sent, started = 0, time.monotonic()
+    work = [(listing, None) for listing in db.pending(due=due)]
+    work += db.pending_price_drops(due=due)
+    async with httpx.AsyncClient(timeout=15, follow_redirects=True) as http:
+        for position, (listing, info) in enumerate(work):
+            if time.monotonic() - started > LIVENESS_TIMEOUT_SEC:
+                log.warning("Outbox deadline: %s saved offer(s) wait for the next pass", len(work) - position)
+                break
+            url = listing.get("url", "") if isinstance(listing, dict) else ""
+            try:
+                outcome = await _retry_saved_offer(notifier, db, prices, http, listing, info)
+            except Exception as exc:
+                log.error("Saved offer deferred after %s: %s", type(exc).__name__, url[:120], exc_info=True)
+                outcome = None
+            if outcome is None:
+                db.defer_pending(url, drop=info is not None)
+            sent += outcome or 0
+    return sent
+
+
+async def _retry_saved_offer(notifier, db: Database, prices: PriceTracker, http, listing: dict, info: dict):
+    """Messages sent, or None while the offer needs a later primary check."""
+    url = listing.get("url", "")
+    remove = db.discard_pending if info is None else db.finish_price_drop
+    if source_review_hold(url):
+        return 0
+    reason = classify(listing)
+    if reason:
+        if info is None and listing.get('_visual_match') and reason == 'non_zeta':
+            from visual_search import retain_photo_review
+            retain_photo_review(listing)
+        remove(url)
+        return 0
+    try:
+        state, why = await asyncio.wait_for(_verify_delivery_offer(listing, http), OUTBOX_OFFER_TIMEOUT_SEC)
+    except asyncio.TimeoutError:
+        # Same meaning as any unreadable page: an identified violin still alerts,
+        # labelled with unconfirmed availability.
+        state, why = 'unknown', 'verificarea paginii a depășit timpul permis'
+    if state in ("dead", "non_sale") or classify(listing):
+        remove(url)
+        return 0
+    if _needs_primary_identity(listing, state) or availability_conflict(listing, state):
+        return None  # keep pending; a search snippet is not item proof
+    listing["verification"], listing["liveness"] = state, why
+    if info is None:
+        return await _deliver(notifier, db, prices, [listing])
+    if not await notifier.send_price_drops([(listing, info)]):
+        return 0  # Telegram outage: the next minute retries
+    db.finish_price_drop(url)
+    return 1
 
 
 async def pushover_tick() -> None:
@@ -826,37 +867,11 @@ async def _run_search_cycle(*, force_discovery: bool = False, scheduled: bool = 
         source_issues = []
 
         try:
-            for listing, info in db.pending_price_drops():
-                if source_review_hold(listing.get('url','')):
-                    continue
-                if classify(listing):
-                    db.finish_price_drop(listing.get("url", ""))
-                    continue
-                async with httpx.AsyncClient(timeout=15) as http:
-                    state, _ = await _verify_delivery_offer(listing, http)
-                if state in ("dead", "non_sale") or classify(listing):
-                    db.finish_price_drop(listing.get("url", ""))
-                elif _needs_primary_identity(listing, state) or availability_conflict(listing,state):
-                    continue
-                else:
-                    all_drops.append((listing, info))
             # Retry durable messages even if their source disappears this cycle.
-            pending = db.pending()
-            if pending:
-                async with httpx.AsyncClient(timeout=15, follow_redirects=True) as http:
-                    for listing in pending:
-                        if classify(listing):
-                            db.discard_pending(listing.get("url", ""))
-                            continue
-                        state, why = await _verify_delivery_offer(listing, http)
-                        if state in ("dead", "non_sale") or classify(listing):
-                            db.discard_pending(listing.get("url", ""))
-                            continue
-                        if _needs_primary_identity(listing, state):
-                            continue
-                        listing["verification"] = state
-                        listing["liveness"] = why
-                        total_sent += await _deliver(notifier, db, price_tracker, [listing])
+            try:
+                total_sent += await _retry_outbox(notifier, db, price_tracker, due=False)
+            except Exception:
+                log.exception("Saved deliveries deferred; the search itself continues")
             semaphore = asyncio.Semaphore(max(1, Config.SCRAPER_CONCURRENCY))
             tasks = [
                 asyncio.create_task(_run_scraper_with_resilience(scraper, db, price_tracker, semaphore))

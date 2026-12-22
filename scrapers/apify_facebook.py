@@ -271,6 +271,16 @@ class ApifyFacebookScraper(BaseScraper):
 
     def _reserve(self, phase: str, cap: float) -> str:
         """Atomic, fail-closed reservation; never refund a potentially charged run."""
+        from provider_state import read
+        from resource_monitor import apify_paused_until
+        paused = apify_paused_until(read('apify:account', {}) or {})
+        if paused:
+            # A refused POST would still consume the guard, the rotation and a
+            # local reservation, then leave the outage looking like a network error.
+            reason = f"Apify account limit reached; Facebook native search paused until {paused:%Y-%m-%d}"
+            if reason not in self.failures:
+                self.failures.append(reason)
+            return ''
         with store() as conn:
             conn.execute("BEGIN IMMEDIATE")
             period = datetime.now(timezone.utc).strftime("%Y-%m")
@@ -409,10 +419,19 @@ class ApifyFacebookScraper(BaseScraper):
         if phase == 'north_america':
             from facebook_sweep import RESULTS_PER_URL
             limits[phase] = RESULTS_PER_URL
-        result = await self._request(client, "POST", f"/actor-tasks/{task}/runs",
-            params={"maxTotalChargeUsd": cap, "timeout": 180, "memory": 4096, "restartOnError": "false"},
-            json={"startUrls": urls, "resultsLimit": limits.get(phase, len(urls)),
-                  "includeListingDetails": phase == "details"})
+        try:
+            result = await self._request(client, "POST", f"/actor-tasks/{task}/runs",
+                params={"maxTotalChargeUsd": cap, "timeout": 180, "memory": 4096, "restartOnError": "false"},
+                json={"startUrls": urls, "resultsLimit": limits.get(phase, len(urls)),
+                      "includeListingDetails": phase == "details"})
+        except RuntimeError as exc:
+            if str(exc) in ("Apify HTTP 402", "Apify HTTP 403"):
+                # An explicit refusal created no run, so nothing can be billed.
+                # Timeouts, 408 and 5xx stay uncertain and keep the full cap.
+                with store() as conn:
+                    conn.execute("UPDATE apify_jobs SET cap=0,done=1 WHERE id=? AND run_id IS NULL", (reservation,))
+                    conn.commit()
+            raise
         run_id = result["data"]["id"]
         if not isinstance(run_id, str) or not IDENTIFIER.fullmatch(run_id):
             raise ValueError("Apify did not return a run ID; reservation retained")

@@ -78,7 +78,7 @@ class SweepTests(unittest.IsolatedAsyncioTestCase):
 
     def test_one_time_pilot_stops_after_thirteen_batches(self):
         now = datetime.now(timezone.utc)
-        account = {'account_usage_ceiling_usd':5,'included_monthly_usd':5,'usage_usd':.07,
+        account = {'account_usage_ceiling_usd':15,'included_monthly_usd':5,'usage_usd':.07,
                    'usage_cycle':{'startAt':(now-timedelta(hours=6)).isoformat(),'endAt':(now+timedelta(days=30)).isoformat()},
                    'checked':now.timestamp()-120}
         write('apify:account',account)
@@ -108,6 +108,18 @@ class SweepTests(unittest.IsolatedAsyncioTestCase):
             self.assertLess(sweep.pilot_capacity(conn,dict(account,usage_usd=4.8),now.timestamp()),0)
             self.assertEqual(sweep.pilot_capacity(conn,dict(account,usage_cycle={}),now.timestamp()),0)
             self.assertEqual(conn.execute('SELECT count(*) FROM apify_jobs').fetchone()[0],2)
+
+    def test_pilot_cannot_spend_the_rest_of_the_cycle(self):
+        """December 5: a USD 5 ceiling cannot hold a pilot AND thirty days of searches."""
+        now = datetime.now(timezone.utc)
+        account = {'account_usage_ceiling_usd':5,'usage_usd':.07,'checked':now.timestamp()-120,
+                   'usage_cycle':{'startAt':(now-timedelta(hours=6)).isoformat(),'endAt':(now+timedelta(days=30)).isoformat()}}
+        with store() as conn:
+            sweep.tables(conn)
+            self.assertLess(sweep.pilot_capacity(conn,account,now.timestamp()),sweep.CAP_PER_BATCH)
+            late = dict(account,usage_cycle={**account['usage_cycle'],'startAt':(now-timedelta(days=28)).isoformat(),
+                                             'endAt':(now+timedelta(days=2)).isoformat()})
+            self.assertGreater(sweep.pilot_capacity(conn,late,now.timestamp()),sweep.CAP_PER_BATCH)
 
     async def test_native_transport_queue_availability_and_attribution(self):
         requests = []
