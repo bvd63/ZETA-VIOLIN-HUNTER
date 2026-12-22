@@ -167,12 +167,13 @@ def whole_market_queries(language: str, *, limit: int = 8, extra: tuple = ()) ->
     A bare 'zeta' across a whole country also returns motorcycle parts, clothes
     and kitchens, and only the first page is read. Sites whose bare brand search
     is limited to musical instruments do not need the additional request.
+    It goes first: Gumtree answers five searches per visit and refuses the rest.
     """
     queries = market_queries(language, broad=True, limit=limit, extra=extra)
     from visual_queries import round_number
     if round_number.get() is not None:
         return queries
-    return list(dict.fromkeys(queries + [f"Zeta {VIOLIN_WORDS.get(language, 'violin')}"]))
+    return list(dict.fromkeys([f"Zeta {VIOLIN_WORDS.get(language, 'violin')}"] + queries))
 
 
 BASE_WEB_KEYWORDS = [

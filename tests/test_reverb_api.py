@@ -84,6 +84,17 @@ class ReverbApiTests(unittest.IsolatedAsyncioTestCase):
                     if expected=='unknown': self.assertNotIn('authorization',calls[1].headers)
                     if expected=='unknown': self.assertNotIn('_primary_content_checked',item)
 
+    async def test_item_location_replaces_the_missing_search_location(self):
+        for code, expected in (('CA', 'live'), ('RO', 'non_sale')):
+            data = {'id': 123, 'title': 'Zeta violin', 'state': {'slug': 'live'},
+                    'location': {'locality': 'Squamish', 'region': 'BC', 'country_code': code}}
+            item = {'url': URL, 'title': 'Zeta violin', 'location': 'Unknown'}
+            with patch('offer_verifier.public_dns', AsyncMock(return_value=True)), \
+                 patch('facebook_discovery.cached_offer', return_value=None):
+                async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=data))) as c:
+                    self.assertEqual((await verify_offer(item, c))[0], expected)
+            self.assertEqual(item['location'], f'Squamish, BC, {code}')
+
     async def test_invalid_json_and_unknown_liveness_are_not_ended(self):
         with patch('offer_verifier.public_dns',AsyncMock(return_value=True)), \
              patch('facebook_discovery.cached_offer',return_value=None):

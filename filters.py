@@ -332,6 +332,8 @@ def has_primary_identity(listing: dict) -> bool:
 
 
 def sells_other_product(title: str, description: str, metadata: dict) -> bool:
+    if MIDI_CONVERTER_RX.match(title):
+        return True
     if VIOLIN_ART_RX.search(title):
         # "Modernist" is both a Zeta model and an art style. Keep bundles
         # with an independently identified instrument in the title or body.
@@ -554,6 +556,13 @@ PART_FOR_RX = re.compile(rf"\b{_PART}{_PART_TAIL}(?:\s+(?:zeta|strados|jazz|midi
 PART_END_RX = re.compile(rf"\b((?:(?:midi|piezo|wall|owner'?s)\s+)?{_PART})(?:\s+({_PART}))?{_PART_TAIL}(?:\s+by\s+zeta)?\W*$", re.I)
 
 PART_FIRST_RX = re.compile(rf"\W*(?:zeta\s+)?(?:chin\s*rests?|shoulder\s*rests?|cables?|pegs?|tailpieces?|hangers?)\s+(?:zeta\s+)?violin\W*", re.I)
+
+
+# Zeta VC-220/VC-225 convert a violin pickup signal to MIDI. The code opening the
+# title is the item; "Zeta violin with VC-225" still names the instrument first.
+MIDI_CONVERTER_RX = re.compile(r"(?!.*\b(?:with|plus|and|\+|&)\s+(?:a\s+)?(?:zeta|strados|jazz|jv))"
+                               r"\W*(?:(?:used|rare|vintage|original|(?:19|20)\d\d(?:'?s)?|zeta)\W+)*VC[\s-]?22\d\b"
+                               r"|.*\bviolin\s*(?:&|and|/)\s*strings?\s+(?:to\s+)?midi\s+(?:controller|converter|interface)", re.I)
 
 
 def is_part_title(title: str) -> bool:

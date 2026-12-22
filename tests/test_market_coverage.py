@@ -91,8 +91,9 @@ class QueryTests(unittest.TestCase):
     def test_whole_market_plan_only_adds_the_local_violin_term(self):
         for language, expected in (('it', 'Zeta violino'), ('pl', 'Zeta skrzypce'), ('sv', 'Zeta fiol')):
             regular = market_queries(language, broad=True)
-            self.assertEqual(whole_market_queries(language)[:len(regular)], regular)
-            self.assertIn(expected, whole_market_queries(language))
+            queries = whole_market_queries(language)
+            self.assertEqual(queries[0], expected)
+            self.assertEqual([q for q in queries if q in regular], [expected] * (expected in regular) + [q for q in regular if q != expected])
 
     def test_ebay_description_queries_cover_each_market_language(self):
         self.assertEqual(description_queries('EBAY_US'), ['zeta violin'])

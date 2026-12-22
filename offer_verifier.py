@@ -1134,6 +1134,13 @@ async def _verify_offer(listing: dict, client) -> tuple:
                     price = data.get("price") or {}
                     if price.get("amount") is not None:
                         listing["price"] = f"{price['amount']} {price.get('currency', '')}"
+                    # Search rows no longer carry the seller's location; the item does.
+                    from scrapers.reverb import ReverbScraper
+                    location = ReverbScraper._location(data)
+                    if location != "Unknown":
+                        listing["location"] = location
+                        if ReverbScraper()._is_excluded_location(location):
+                            return "non_sale", "Reverb: localizare exclusă"
                     return "live", "Reverb: anunț activ verificat prin API"
         except Exception:
             pass

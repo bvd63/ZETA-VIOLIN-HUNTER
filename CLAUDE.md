@@ -5,12 +5,15 @@
 
 ## December 22 — independent audit
 
-Status: on branch `claude/quirky-noether-2d3mge`. Not deployed and not checked against live sites when written. Verify in the private status after deployment: Blocket/DBA terms, `description_queries` on eBay, `/poze`.
+Status: on branch `claude/quirky-noether-2d3mge`, not deployed when written. The DBA, FINN, Tori, OLX PL, Subito, Gumtree, HiBid, Kijiji and Reverb collectors were run against the live sites from the audit container, plus 20 Craigslist searches. Verify after deployment: Blocket, `description_queries` on eBay, `/poze`.
 
 - Fixed-date tests blocked every deploy. Test dates are relative now. Run the suites with a simulated clock (`@2027-01-02`, `@2027-06-15`) when touching dates.
 - Facebook direct search is stopped since December 15 by the Apify ceiling; see [the outage](docs/apify-facebook.md#december-15-outage).
 - One failing offer, malformed card or Telegram command no longer stops the rest of the batch. Undeliverable items back off from 2 to 60 minutes and stay queued.
-- DBA and Blocket use `/recommerce/forsale/search?q=`. A redirect that drops the term or an unrecognized page is an error, never a healthy zero.
+- On 548 live Reverb items the filter accepted five Zeta violins and one VC-225 MIDI controller. The controller is refused now.
+- Reverb search rows no longer include the seller's location. It is read from the item at verification, where the Romania exclusion now applies.
+- Gumtree answered five searches per visit and returned 247 to the rest, also with three-second pauses. "Zeta violin" and the other broad terms go first.
+- DBA and Blocket use `/recommerce/forsale/search?q=`. The old DBA address still redirected with its term intact. A redirect that drops the term or an unrecognized page is an error, never a healthy zero.
 - eBay adds `searchInDescription` in category 619 with its own allowance (64/day). An unsupported market is recorded and does not mark eBay as failed.
 - `whole_market_queries` adds "Zeta <violin>" on sites searched nationwide without an instrument category.
 - `tests/test_classifier_benchmark.py` holds the labelled cases. Before/after on the full lists: violins accepted 75/95 to 92/95, other items refused 36/80 to 80/80. The held-out part went from 22/29 and 6/22 to 28/29 and 22/22. Most cases were written for the audit, so these are not live recall figures.

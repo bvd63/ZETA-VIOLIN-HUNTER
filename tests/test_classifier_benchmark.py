@@ -15,6 +15,12 @@ VIOLINS = [
     ('Zeta Strados electric violin', 'Great sound through any effects, fx or preamp. Not a copy.'),
     ('Zeta violin', "Selling my late father's instrument, he played in a review band. Case has a broken latch."),
     ('Zeta Violin JV44 with MIDI controller', 'Includes Synthony II'),
+    ('Zeta Strados violin with VC-225 MIDI controller', ''),
+    ('Zeta VC-225 and Zeta Jazz violin', ''),
+    ('Zeta violin + VC-225', ''),
+    ('Zeta Jazz JV - 204 - Black', '', {'brand': 'Zeta'}),
+    ('Very fine Old violin Zeta Midi 5 strings the best motherboard inside. 2001 year', ''),
+    ('Rare ZETA PV244 Professional Series Serial #25 | Excellent Condition', '', {'brand': 'Zeta'}),
     ('Zeta electric violin + Roland guitar synth', ''),
     ('Electric violin', 'Made by Zeta, 5 strings, MIDI pickup. Bought 1996.'),
     ('Violon électrique', 'Marque Zeta, modèle JV44, vendu avec étui et archet.'),
@@ -185,6 +191,12 @@ NOT_WANTED = [
     ("Zeta violin owner's manual", ''),
     ('Zeta violin bow', '', {'price': '$70'}),
     ('Zeta 5 string violin case only', ''),
+    # Live Reverb titles, December 22.
+    ('ZETA VC-225 Violin & String MIDI Controller Instrument Synth',
+     'A pitch-to-MIDI converter for a compatible Zeta electronic violin.', {'brand': 'Zeta'}),
+    ("1990's ZETA VC-225 Violin MIDI Controller & MFS-40 Footswitch", '', {'brand': 'Zeta'}),
+    ('Zeta VC-225 Violin MIDI Controller*', '', {'brand': 'Zeta'}),
+    ('Zeta VC225 violin synth', ''),
 ]
 
 # The maker is named only in the body; the title may list the whole lot.
