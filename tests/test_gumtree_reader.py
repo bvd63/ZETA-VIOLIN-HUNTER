@@ -155,7 +155,7 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
             return 200,'<h1>2 ads for '+kw+'</h1>'+FIXTURE,url,None
         with patch.object(scraper,'make_client',return_value=client),patch('scrapers.gumtree.PublicSearchBrowser',return_value=Browser()), \
              patch('scrapers.gumtree.private_read',AsyncMock(side_effect=regional)) as read, \
-             patch('scrapers.gumtree.market_queries',return_value=terms), \
+             patch('scrapers.gumtree.whole_market_queries',return_value=terms), \
              patch('scrapers.gumtree.node_fetch',AsyncMock(side_effect=AssertionError('already recovered'))), \
              patch('asyncio.sleep',new_callable=AsyncMock):
             items=await scraper.search()
@@ -172,7 +172,7 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
                                 event_hooks={'request':[requested],'response':[responded]})
         with patch.object(scraper,'make_client',return_value=client), \
              patch('scrapers.gumtree.private_read',AsyncMock(side_effect=ReaderUnavailable('allowance unavailable'))), \
-             patch('scrapers.gumtree.market_queries',return_value=['zeta']), \
+             patch('scrapers.gumtree.whole_market_queries',return_value=['zeta']), \
              patch('scrapers.gumtree.node_fetch',AsyncMock(return_value=(200,FIXTURE,SEARCH))) as node, \
              patch('asyncio.sleep',new_callable=AsyncMock):
             self.assertEqual(len(await scraper.search()),2)

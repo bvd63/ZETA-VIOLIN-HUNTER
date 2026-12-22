@@ -45,7 +45,7 @@ Joburile de notificare sunt independente de căutări și unul de celălalt.
 Configurarea fără mesaj de test verifică existența unui dispozitiv înregistrat,
 nu dovedește că telefonul a afișat notificarea. Permisiunile se verifică pe telefon.
 
-`/cauta` pornește o căutare acum · `/status` starea surselor · `/resurse` consum și rezerve · `/active` viorile văzute live în ultimele 3 zile · `/verifica LINK` explică starea actuală a unui anunț · `/help`
+`/cauta` pornește o căutare acum · `/status` starea surselor · `/resurse` consum și rezerve · `/active` viorile văzute live în ultimele 3 zile · `/poze` potriviri doar după imagini, pentru verificare manuală · `/verifica LINK` explică starea actuală a unui anunț · `/help`
 
 ## Rulare locală
 

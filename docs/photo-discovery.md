@@ -8,6 +8,10 @@ Every two minutes a separate worker claims up to four candidates. It inspects up
 
 The quantized DINOv2-S/14 image encoder runs locally on CPU. The model input consists of pixels. It compares angles to reference instruments and confusable controls, including acoustic violins, other electric brands, standalone hardware, violas and cases. A second pass can crop uniform studio backgrounds. Two crops of the same view do not count as two observations. The family label is tentative and the bridge cue abstains unless multiple reference instruments agree. A live offer that resembles a reference instrument is saved in SQLite under `visual:review`, with its item URL, matched photo and tentative family. Similarity alone cannot send Telegram, Pushover or price-drop alerts. The discovery worker revisits candidates and can promote an offer when its primary details identify a Zeta instrument, including by model when the title omits the brand. The private status exposes the number of saved photo leads.
 
+The owner can list saved photo leads with `/poze`. It returns item links, never an alert, and leaves out offers that were delivered, closed, marked by the owner, or since identified by text.
+
+A leave-one-listing-out check on the 23 Zeta and 14 control listings in the reference gallery (December 22) recovered 5 Zeta listings with the main gallery and 6 with the focused one, with 2 false control matches each. Ranking by similarity separated the groups weakly (AUC 0.59 to 0.67). The similarity score is not strong enough for alerts.
+
 ## Reproducing the blind check
 
 From the repository root, set `ZETA_VISUAL_MODEL` to the ONNX file pinned by SHA-256 in the Dockerfile. The manifest assigns entire seller listings to the reference or evaluation side. The held-back inputs omit title, description, brand and model. The evaluation masks detected writing in the seller photos, with additional manual masks on the two requested examples. Very small unrecognized marks can remain.

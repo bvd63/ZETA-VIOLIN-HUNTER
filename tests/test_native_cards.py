@@ -142,7 +142,7 @@ class NativeCardTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(card_hints(tile['title'],tile['description'],'Zeta')['_query_identity_unverified'])
         scraper=GumtreeScraper()
         scraper.reset_health()
-        with patch('scrapers.gumtree.market_queries',return_value=['Zeta']), \
+        with patch('scrapers.gumtree.whole_market_queries',return_value=['Zeta']), \
              patch.object(scraper,'make_client',return_value=Client(html)):
             cards=await scraper.search()
         self.assertEqual(len(cards),1)

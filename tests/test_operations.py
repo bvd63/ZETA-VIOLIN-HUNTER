@@ -154,6 +154,7 @@ class FinalDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(read('tavily:last_run'),previous)
         self.assertEqual(read('tavily:cursor'),2)
 
+    @patch('scrapers.google.retired', new=lambda: False)
     async def test_google_permission_failure_is_not_presented_as_quota(self):
         from scrapers.google import GoogleScraper
         import httpx

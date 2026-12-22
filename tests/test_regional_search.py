@@ -78,6 +78,7 @@ class RegionalTests(unittest.TestCase):
         rows,raw=parse_response(data,'q')
         self.assertEqual(raw,3); self.assertEqual([r['url'] for r in rows],[URL])
 
+    @patch('scrapers.serper.retired', new=lambda: False)
     def test_google_eligibility_uses_last_attempted_not_skipped_or_old_failure(self):
         with patch.object(Config,'GOOGLE_API_KEY','test'),patch.object(Config,'GOOGLE_CSE_ID','test'):
             with store() as c:
@@ -89,6 +90,29 @@ class RegionalTests(unittest.TestCase):
                 c.execute("INSERT INTO scraper_stats VALUES(3,'Google Search',1,'')"); c.commit()
             self.assertFalse(google_unavailable())
 
+    def test_google_retirement_keeps_the_same_plan_on_the_backup(self):
+        from scrapers import google
+        with patch.object(Config,'GOOGLE_API_KEY','test'),patch.object(Config,'GOOGLE_CSE_ID','test'), \
+             patch.object(google,'retired',return_value=False),patch('scrapers.serper.retired',return_value=False):
+            self.assertFalse(google_unavailable())
+        with patch.object(Config,'GOOGLE_API_KEY','test'),patch.object(Config,'GOOGLE_CSE_ID','test'), \
+             patch.object(google,'retired',return_value=True),patch('scrapers.serper.retired',return_value=True):
+            self.assertTrue(google_unavailable())
+            scraper = google.GoogleScraper('test','test')
+            with patch.object(scraper,'make_client',side_effect=AssertionError('no request after retirement')):
+                self.assertEqual(asyncio.run(scraper.search()),[])
+            self.assertTrue(scraper.skipped)
+
+    def test_exhausted_lifetime_credits_are_announced_with_their_consequence(self):
+        from resource_monitor import warning_events
+        row={'serper':{'configured':True,'reserved':2500,'limit':2500,'unit':'cereri'}}
+        (key,text),=[w for w in warning_events(row) if w[0].startswith('serper')]
+        self.assertEqual(key,'serper:lifetime:exhausted')
+        self.assertIn('OPRITĂ',text)
+        row['serper']['limit']=52500
+        self.assertEqual([w for w in warning_events(row) if w[0].startswith('serper')],[])
+
+    @patch('scrapers.serper.retired', new=lambda: False)
     def test_queue_only_google_zero_cannot_disable_the_backup_plan(self):
         from status_tracker import StatusTracker
         tracker = StatusTracker()

@@ -5,7 +5,7 @@ Supports both legacy article tiles and the 2026 div/anchor/article cards.
 Reachability from a Romanian connection does not imply Railway access.
 """
 
-from keywords import market_queries
+from keywords import whole_market_queries
 
 import logging
 import re
@@ -52,7 +52,7 @@ class GumtreeScraper(BaseScraper):
         headers = {**BROWSER_HEADERS, "Accept-Language": "en-GB,en;q=0.9"}
 
         async with self.make_client(headers=headers) as client, PublicSearchBrowser() as browser:
-            for kw in market_queries("en", broad=True, limit=8, extra=("electric violin",)):
+            for kw in whole_market_queries("en", extra=("electric violin",)):
                 try:
                     attempted_before, ok_before = self.requests_attempted, self.requests_ok
                     failures_before = len(self.failures)

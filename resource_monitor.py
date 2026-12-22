@@ -264,6 +264,13 @@ def warning_events(data: dict) -> list:
         amount, limit = row.get("reserved", 0), row.get("limit", 0)
         if limit <= 0 or amount >= limit * 0.8:
             level = "exhausted" if limit <= 0 or amount >= limit else "95" if amount >= limit * .95 else "80"
+            if name == 'serper' and level == 'exhausted':
+                # A lifetime allowance never renews, unlike every other provider here.
+                result.append(('serper:lifetime:exhausted',
+                    f"Căutarea prin Google (Serper) este OPRITĂ: cele {limit:.0f} credite unice sunt consumate și nu se "
+                    "reînnoiesc. Celelalte surse continuă. Reia căutarea un pachet nou de credite și mărirea "
+                    "SERPER_TOTAL_CREDITS cu numărul lor."))
+                continue
             result.append((f"{name}:budget:{level}",
                 f"{name.title()}: rezervări bot {amount:.2f}/{limit:.2f} {row.get('unit', '')}; verifică resursele."))
         if (row.get("health") or {}).get("error"):

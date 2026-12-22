@@ -161,14 +161,14 @@ def market_queries(language: str = "en", *, broad: bool = False, limit: int = 8,
     return list(dict.fromkeys(core + rotated))[:max(1, limit)]
 
 
-def whole_market_queries(language: str, *, limit: int = 8) -> list:
+def whole_market_queries(language: str, *, limit: int = 8, extra: tuple = ()) -> list:
     """The regular plan plus 'Zeta <violin>' in the local language.
 
     A bare 'zeta' across a whole country also returns motorcycle parts, clothes
     and kitchens, and only the first page is read. Sites whose bare brand search
     is limited to musical instruments do not need the additional request.
     """
-    queries = market_queries(language, broad=True, limit=limit)
+    queries = market_queries(language, broad=True, limit=limit, extra=extra)
     from visual_queries import round_number
     if round_number.get() is not None:
         return queries

@@ -115,6 +115,7 @@ class SearchReservesTests(unittest.TestCase):
                 self.assertFalse(saved_indexed_closed_reason({'url':other}))
                 self.assertEqual(len(calls),14 if isinstance(scraper,TavilyScraper) else 4)
 
+    @patch('scrapers.google.retired', new=lambda: False)
     def test_duplicate_negative_cards_are_persisted_for_google_and_brave(self):
         from offer_verifier import saved_indexed_closed_reason
         from scrapers.google import GoogleScraper

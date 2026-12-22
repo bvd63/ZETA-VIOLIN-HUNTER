@@ -22,7 +22,7 @@ from keywords import MODEL_CODES
 from offer_verifier import public_url, index_card_negative, remember_indexed_closed
 from provider_state import store, read, write, claim_window
 from scrapers.base import BaseScraper
-from scrapers.google import GoogleScraper, GLOBAL_QUERIES
+from scrapers.google import GoogleScraper, GLOBAL_QUERIES, retired
 from source_policy import is_disabled_source
 
 log = logging.getLogger(__name__)
@@ -42,7 +42,7 @@ def regional_queries():
 
 def google_unavailable():
     """Use the last actually attempted source observation, never a skipped zero."""
-    if not Config.GOOGLE_API_KEY or not Config.GOOGLE_CSE_ID:
+    if not Config.GOOGLE_API_KEY or not Config.GOOGLE_CSE_ID or retired():
         return True
     with store() as conn:
         columns = {row[1] for row in conn.execute('PRAGMA table_info(scraper_stats)')}

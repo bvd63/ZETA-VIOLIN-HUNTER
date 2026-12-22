@@ -3,6 +3,23 @@
 > Single source of truth for every AI coding session on this repo.
 > Read this file BEFORE writing any code.
 
+## December 22 — independent audit
+
+Status: on branch `claude/quirky-noether-2d3mge`. Not deployed and not checked against live sites when written. Verify in the private status after deployment: Blocket/DBA terms, `description_queries` on eBay, `/poze`.
+
+- Fixed-date tests blocked every deploy. Test dates are relative now. Run the suites with a simulated clock (`@2027-01-02`, `@2027-06-15`) when touching dates.
+- Facebook direct search is stopped since December 15 by the Apify ceiling; see [the outage](docs/apify-facebook.md#december-15-outage).
+- One failing offer, malformed card or Telegram command no longer stops the rest of the batch. Undeliverable items back off from 2 to 60 minutes and stay queued.
+- DBA and Blocket use `/recommerce/forsale/search?q=`. A redirect that drops the term or an unrecognized page is an error, never a healthy zero.
+- eBay adds `searchInDescription` in category 619 with its own allowance (64/day). An unsupported market is recorded and does not mark eBay as failed.
+- `whole_market_queries` adds "Zeta <violin>" on sites searched nationwide without an instrument category.
+- `tests/test_classifier_benchmark.py` holds the labelled cases. Before/after on the full lists: violins accepted 75/95 to 92/95, other items refused 36/80 to 80/80. The held-out part went from 22/29 and 6/22 to 28/29 and 22/22. Most cases were written for the audit, so these are not live recall figures.
+- A title naming another instrument beside a violin is read in full before being refused.
+- Google retires Custom Search on 2027-01-01. The collector then skips and `google_unavailable()` keeps the same plan on Serper.
+- Serper has 2,500 one-time credits and a plan of 104 a day, enough for about 24 days from November 16. Check `/resurse`. After a purchase raise `SERPER_TOTAL_CREDITS`; an exhausted allowance is announced explicitly.
+- Photo similarity stays in review; `/poze` lists it on request. Reference check: 5 of 23 Zeta listings recovered, 2 of 14 controls matched falsely.
+- Kleinanzeigen, Wallapop, Vinted and OfferUp still have no direct collector. Actors exist; a pilot needs the owner's approval of cost.
+
 ## December 10 — photo-only false alerts
 
 Railway delivered guitar, viola and other-maker listings from broad electric violin searches. Keep searches and the photo worker; store similarity matches in silent review. Primary instrument identity is required for delivery and price drops. Previously issued photo-only receipts are technically closed before the scheduler starts. Check both the nine reported Telegram receipts starting at 15:29 EET and masked positive/negative controls before reporting the outcome.

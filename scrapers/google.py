@@ -98,6 +98,15 @@ SITE_GROUPS = [
     "OR site:olx.com.br OR site:gumtree.co.za OR site:mudah.my OR site:olx.in OR site:yapo.cl",
 ]
 
+RETIRED_ON = '2027-01-01'
+
+
+def retired() -> bool:
+    """Google ends the Custom Search JSON API for every customer on this date."""
+    from zoneinfo import ZoneInfo
+    return datetime.now(ZoneInfo('America/Los_Angeles')).strftime('%Y-%m-%d') >= RETIRED_ON
+
+
 def _db():
     conn = connect()
     conn.execute("CREATE TABLE IF NOT EXISTS scraper_runs (scraper TEXT PRIMARY KEY, last_run TEXT)")
@@ -215,6 +224,10 @@ class GoogleScraper(BaseScraper):
 
     # --- search ------------------------------------------------------------
     async def search(self) -> list:
+        if retired():
+            log.info('Google Custom Search was retired on %s; its plan runs on Serper', RETIRED_ON)
+            self.skipped = True
+            return []
         if not self._should_run():
             self.skipped = True
             return []
@@ -260,6 +273,9 @@ class GoogleScraper(BaseScraper):
                             log.warning('Google Custom Search: project is not eligible for this API (403); this is not credit exhaustion')
                         else:
                             log.warning('Google CSE HTTP %s; query stopped', resp.status_code)
+                        break
+                    if resp.status_code in (404, 410):
+                        self.content_failures.append(f'API_PROJECT_NOT_ELIGIBLE: Custom Search endpoint HTTP {resp.status_code}')
                         break
                     if resp.status_code != 200:
                         log.warning(f"Google CSE HTTP {resp.status_code} for '{q[:60]}': {resp.text[:200]!r}")

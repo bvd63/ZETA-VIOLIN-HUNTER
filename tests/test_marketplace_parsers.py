@@ -52,7 +52,7 @@ class MarketplaceParserTests(unittest.TestCase):
                       '<span data-q="tile-price">£500</span></a></article>')
                 for query in ('Zeta','electric violin'):
                     with self.subTest(heading=heading,location=location,query=query), patch(
-                            'scrapers.gumtree.market_queries',return_value=[query]):
+                            'scrapers.gumtree.whole_market_queries',return_value=[query]):
                         found=run(GumtreeScraper(),lambda r:httpx.Response(200,text=html))
                     self.assertEqual(len(found),int(query=='Zeta'))
                     if found:
@@ -64,7 +64,7 @@ class MarketplaceParserTests(unittest.TestCase):
     def test_gumtree_unscoped_legacy_body_is_a_lead_never_primary_identity(self):
         html=('<article data-q="search-result"><a href="/p/violins/electric-violin/123456789">'
               '<h2>Electric violin</h2></a><p>Used Zeta 4 string violin for sale</p></article>')
-        with patch('scrapers.gumtree.market_queries',return_value=['electric violin']):
+        with patch('scrapers.gumtree.whole_market_queries',return_value=['electric violin']):
             found=run(GumtreeScraper(),lambda r:httpx.Response(200,text=html))
         self.assertEqual(len(found),1)
         self.assertEqual(found[0]['description'],'')
@@ -99,7 +99,7 @@ class MarketplaceParserTests(unittest.TestCase):
         for query in ('Zeta', 'electric violin'):
             for fallback in (False, True):
                 with self.subTest(query=query, fallback=fallback), patch(
-                        'scrapers.gumtree.market_queries', return_value=[query]):
+                        'scrapers.gumtree.whole_market_queries', return_value=[query]):
                     found=run(GumtreeScraper(), lambda r:httpx.Response(247 if fallback else 200,text=native),
                               browser=(247,''), gum_result=payload)
                 self.assertEqual(len(found), int(query=='Zeta'))
@@ -113,7 +113,7 @@ class MarketplaceParserTests(unittest.TestCase):
         payload={'text':'Jazz standard violin - Gumtree\n\n# 0 ads for jazz standard violin in All Classifieds',
                  'extras':{'links':[]}}
         scraper=GumtreeScraper()
-        with patch('scrapers.gumtree.market_queries',return_value=['jazz standard violin']):
+        with patch('scrapers.gumtree.whole_market_queries',return_value=['jazz standard violin']):
             self.assertEqual(run(scraper,lambda r:httpx.Response(247),browser=(247,''),gum_result=payload),[])
         self.assertEqual(scraper.health_error(),'')
         self.assertEqual(scraper.requests_recovered,4)
@@ -123,7 +123,7 @@ class MarketplaceParserTests(unittest.TestCase):
             '/p/violins/zeta-jv5-electric-violin/123456789',
             'https://unrelated.example/p/violins/zeta/99999']}}
         scraper=GumtreeScraper()
-        with patch('scrapers.gumtree.market_queries',return_value=['Zeta violin']):
+        with patch('scrapers.gumtree.whole_market_queries',return_value=['Zeta violin']):
             found=run(scraper,lambda r:httpx.Response(247),browser=(247,''),gum_result=payload)
         self.assertEqual(len(found),1)
         self.assertEqual(classify(found[0]),'')
@@ -169,7 +169,7 @@ class MarketplaceParserTests(unittest.TestCase):
         calls=[]
         def blocked(request):
             calls.append(str(request.url));return httpx.Response(247)
-        with patch('scrapers.gumtree.market_queries',return_value=['Zeta violin','Zeta JV5']):
+        with patch('scrapers.gumtree.whole_market_queries',return_value=['Zeta violin','Zeta JV5']):
             found=run(scraper,blocked,browser=(200,CARDS))
         self.assertTrue(any(not classify(item) for item in found))
         self.assertEqual(scraper.health_error(),'')
@@ -191,7 +191,7 @@ class MarketplaceParserTests(unittest.TestCase):
     def test_cached_gumtree_empty_observation_does_not_prove_current_empty_market(self):
         payload={'text':'0 ads for zeta','extras':{'links':[]},'_cached':True,'_checked_at':1000}
         scraper=GumtreeScraper()
-        with patch('scrapers.gumtree.market_queries',return_value=['zeta']):
+        with patch('scrapers.gumtree.whole_market_queries',return_value=['zeta']):
             self.assertEqual(run(scraper,lambda r:httpx.Response(247),browser=(247,''),gum_result=payload),[])
         self.assertIn('cached',scraper.health_error())
         self.assertIn('247',scraper.health_error())
@@ -199,14 +199,14 @@ class MarketplaceParserTests(unittest.TestCase):
 
     def test_gumtree_browser_challenge_stays_an_access_error(self):
         scraper=GumtreeScraper()
-        with patch('scrapers.gumtree.market_queries',return_value=['Zeta violin']):
+        with patch('scrapers.gumtree.whole_market_queries',return_value=['Zeta violin']):
             self.assertEqual(run(scraper,lambda r:httpx.Response(247),browser=(200,'<h1>Access denied</h1>')),[])
         self.assertIn('247',scraper.health_error())
         self.assertEqual(scraper.requests_recovered,0)
 
     def test_gumtree_browser_explicit_empty_page_is_a_valid_completed_query(self):
         scraper=GumtreeScraper()
-        with patch('scrapers.gumtree.market_queries',return_value=['Zeta violin']):
+        with patch('scrapers.gumtree.whole_market_queries',return_value=['Zeta violin']):
             self.assertEqual(run(scraper,lambda r:httpx.Response(247),browser=(200,'<h1>0 ads for Zeta violin</h1>')),[])
         self.assertEqual(scraper.health_error(),'')
         self.assertEqual(scraper.requests_recovered,3)
@@ -280,7 +280,7 @@ class MarketplaceParserTests(unittest.TestCase):
         self.assertEqual(len(found), 2)
         self.assertEqual(found[0]['description'], long)
         self.assertEqual(classify(found[0]), '')
-        self.assertEqual(scraper.requests_attempted, len(market_queries('en', broad=True, limit=8, extra=('electric violin',))))
+        self.assertEqual(scraper.requests_attempted, 1 + len(market_queries('en', broad=True, limit=8, extra=('electric violin',))))
         self.assertEqual(scraper.health_error(), '')
 
     def test_external_ad_links_are_not_instruments(self):

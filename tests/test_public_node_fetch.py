@@ -134,7 +134,7 @@ class GumRecoveryTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(scraper,'make_client',return_value=client), \
              patch('scrapers.gumtree.PublicSearchBrowser',return_value=Browser()), \
              patch('scrapers.gumtree.node_fetch',AsyncMock(return_value=(200,fixture,URL))) as node, \
-             patch('scrapers.gumtree.market_queries',return_value=['Zeta violin','Zeta JV5']), \
+             patch('scrapers.gumtree.whole_market_queries',return_value=['Zeta violin','Zeta JV5']), \
              patch('asyncio.sleep',new_callable=AsyncMock):
             await scraper.search()
         self.assertEqual(node.await_count,2)
@@ -161,7 +161,7 @@ class GumRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 with patch.object(scraper,'make_client',return_value=client), \
                      patch('scrapers.gumtree.PublicSearchBrowser',return_value=Browser()), \
                      patch('scrapers.gumtree.node_fetch',AsyncMock(return_value=(status,html,URL))), \
-                     patch('scrapers.gumtree.market_queries',return_value=['zeta']), \
+                     patch('scrapers.gumtree.whole_market_queries',return_value=['zeta']), \
                      patch('scrapers.gumtree.fresh_gumtree_search',AsyncMock(return_value={'_error':'unavailable'})), \
                      patch('asyncio.sleep',new_callable=AsyncMock):
                     self.assertEqual(await scraper.search(),[])
@@ -191,7 +191,7 @@ class GumRecoveryTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(scraper,'make_client',return_value=client), \
              patch('scrapers.gumtree.PublicSearchBrowser',return_value=Browser()), \
              patch('scrapers.gumtree.node_fetch',AsyncMock(return_value=(200,'<html>shell</html>',URL))), \
-             patch('scrapers.gumtree.market_queries',return_value=['zeta']), \
+             patch('scrapers.gumtree.whole_market_queries',return_value=['zeta']), \
              patch('scrapers.gumtree.fresh_gumtree_search',AsyncMock()) as exa, \
              patch('asyncio.sleep',new_callable=AsyncMock):
             await scraper.search()
