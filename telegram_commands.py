@@ -164,6 +164,8 @@ class TelegramCommands:
             await self.notifier.send_long(resource_text())
         elif cmd in ("/active", "/activ", "/live"):
             await self.notifier.send_long(self._active_text())
+        elif cmd in ("/poze", "/photos"):
+            await self.notifier.send_long(self._photo_text())
         elif cmd in ("/verifica", "/verify"):
             parts = text.split(maxsplit=1)
             if len(parts) < 2:
@@ -177,6 +179,7 @@ class TelegramCommands:
                 "/status — starea surselor și ultimul ciclu\n"
                 "/resurse — consum, limite și starea rezervelor\n"
                 "/active — viorile Zeta văzute live în ultimele 3 zile\n"
+                "/poze — viori fără marcă în text, care seamănă în poze cu o Zeta\n"
                 "/verifica LINK — verifică un anunț și istoricul notificării\n"
                 "🔔 Alertele cu viori se repetă după 10 min, apoi la 30 min, până apeși «Am văzut».\n"
                 "🚩 FAKE — marchezi anunțul suspect și oprești alertele lui; «Anulează FAKE» corectează o apăsare greșită.\n"
@@ -254,6 +257,27 @@ class TelegramCommands:
             if rejected:
                 lines.append("  Filtre: " + html.escape(", ".join(f"{reason}={count}" for reason, count in rejected.items()))[:180])
         lines.append(f"🕒 {datetime.utcnow():%Y-%m-%d %H:%M} UTC")
+        return "\n".join(lines)
+
+    def _photo_text(self) -> str:
+        from visual_model import FAMILIES
+        from visual_search import saved_reviews
+        db = self.database_factory()
+        try:
+            rows, total = saved_reviews(db)
+        finally:
+            db.close()
+        if not rows:
+            return "📷 Nicio potrivire foto nerezolvată."
+        lines = [f"📷 <b>{total} potriviri doar după poze</b>",
+                 "Marca nu apare în anunț, iar asemănarea greșește des. Uită-te tu la poze; de aceea nu primești alertă."]
+        for item in rows:
+            match = item.get('_visual_match') or {}
+            family = FAMILIES.get(match.get('family'), 'model neclar')
+            seen = datetime.utcfromtimestamp(item['_review_created']).strftime('%d.%m')
+            lines.append(f"• {html.escape(str(item.get('title') or 'Fără titlu')[:70])} — {html.escape(str(item.get('price') or 'N/A'))} "
+                         f"[{html.escape(str(item.get('platform') or '')[:20])}, {seen}, seamănă cu: {html.escape(family)}]\n"
+                         f"  {html.escape(item['url'])}")
         return "\n".join(lines)
 
     def _active_text(self) -> str:

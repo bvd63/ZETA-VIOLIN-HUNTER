@@ -1,5 +1,5 @@
 """A native search card is a discovery clue, not the complete item page."""
-from filters import has_zeta_signal, has_violin_word, has_primary_identity, is_zeta_violin, PICKUP_OBJECT_TITLE_RX, INSTRUMENT_ABSENT_RX
+from filters import has_zeta_signal, has_violin_word, has_primary_identity, is_zeta_violin, PICKUP_OBJECT_TITLE_RX, INSTRUMENT_ABSENT_RX, violin_in_bundle
 from keywords import preference_matches
 
 
@@ -19,7 +19,13 @@ def incomplete_pickup_card(listing: dict, reason: str) -> bool:
 
     Only adapters which persist a query hint qualify. Primary pages receive no
     such exemption: a standalone pickup is still rejected after it is read.
+    'Electric violin with amp' found by a Zeta search is equally undecided until
+    its description names the violin.
     """
+    if (reason in ('noise', 'other_brand') and has_zeta_signal(str(listing.get('_native_search_query') or ''))
+            and not INSTRUMENT_ABSENT_RX.search(str(listing.get('description') or ''))
+            and violin_in_bundle(str(listing.get('title') or ''))):
+        return True
     return bool(reason == 'noise' and listing.get('_native_search_query')
                 and not INSTRUMENT_ABSENT_RX.search(str(listing.get('description') or ''))
                 and PICKUP_OBJECT_TITLE_RX.fullmatch(str(listing.get('title') or '')))

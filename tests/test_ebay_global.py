@@ -32,6 +32,7 @@ class GlobalTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(scraper, 'make_client', side_effect=lambda **kw:
                           original(transport=httpx.MockTransport(handler), **kw)), \
              patch('scrapers.ebay.market_queries', return_value=queries or ['zeta', 'strados']), \
+             patch('scrapers.ebay.description_queries', return_value=[]), \
              patch('scrapers.ebay.MARKETPLACES', markets or ['EBAY_US', 'EBAY_GB']), spending_scope(scope):
             return scraper, await scraper.search()
 

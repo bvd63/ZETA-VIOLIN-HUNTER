@@ -13,9 +13,11 @@ Prompt 15:
   * bare "zeta" query restricted to Musical Instruments & Gear (category 619)
   * 16 configured marketplaces; unsupported ones answer 400 once and are skipped
   * Original RO-context searches plus a protected whole-market pass (same terms/pages)
+  * One description search per marketplace: "Electric violin" whose maker is
+    named only in the seller's text never matches a title query
 """
 
-from keywords import market_queries
+from keywords import market_queries, VIOLIN_WORDS
 
 import httpx
 import logging
@@ -38,6 +40,17 @@ MARKETPLACES = [
     "EBAY_US", "EBAY_GB", "EBAY_DE", "EBAY_FR", "EBAY_IT", "EBAY_ES", "EBAY_AU", "EBAY_CA",
     "EBAY_AT", "EBAY_CH", "EBAY_NL", "EBAY_PL", "EBAY_IE", "EBAY_BE", "EBAY_SG", "EBAY_HK",
 ]
+
+# searchInDescription is documented for item_summary/search since Browse v1.3.0.
+MARKET_LANGUAGE = {"EBAY_DE": "de", "EBAY_AT": "de", "EBAY_CH": "de", "EBAY_FR": "fr", "EBAY_BE": "fr",
+                   "EBAY_IT": "it", "EBAY_ES": "es", "EBAY_NL": "nl", "EBAY_PL": "pl"}
+
+
+def description_queries(marketplace: str) -> list:
+    language = MARKET_LANGUAGE.get(marketplace)
+    words = ["violin"] + ([VIOLIN_WORDS[language]] if language else [])
+    return [f"zeta {word}" for word in words + (["Violine"] if language == "de" else [])]
+
 
 # (query, category_ids or "")
 MAX_PAGES = 2  # 100 newest results per query and marketplace
@@ -142,6 +155,7 @@ class EbayScraper(BaseScraper):
                                 break
                             if not more:
                                 break
+                await self._description_pass(client, token, seen_ids, results)
                 if self._wide_paused:
                     self.coverage_stats['contexts']['global']['state'] = 'partial; extra allowance/access deferred'
             else:
@@ -150,19 +164,36 @@ class EbayScraper(BaseScraper):
         log.info(f"eBay Browse API: {len(results)} listings found across {len(MARKETPLACES)} marketplaces")
         return results
 
-    async def _page(self, client, token, marketplace, kw, params, seen_ids, results, *, shipping_context=True):
+    async def _description_pass(self, client, token, seen_ids, results):
+        """Newest instrument listings whose title OR seller text names Zeta and a violin."""
+        from visual_queries import round_number
+        if round_number.get() is not None:
+            return
+        self.coverage_stats['contexts']['description'] = {'attempts': 0, 'raw': 0}
+        for marketplace in MARKETPLACES:
+            for kw in description_queries(marketplace):
+                if self._wide_paused:
+                    return
+                params = {'q': kw, 'limit': 50, 'offset': 0, 'fieldgroups': 'EXTENDED', 'sort': 'newlyListed',
+                          'filter': 'buyingOptions:{FIXED_PRICE|AUCTION},searchInDescription:true', 'category_ids': '619'}
+                if await self._page(client, token, marketplace, kw, params, seen_ids, results,
+                                    shipping_context=False, context='description') is None:
+                    break
+
+    async def _page(self, client, token, marketplace, kw, params, seen_ids, results, *, shipping_context=True, context=''):
         """Fetch one result page. Returns True if a full page came back (more may
         follow), False if fewer, None to abandon the marketplace."""
         if not hasattr(self, 'failures'):
             self.reset_health()
         for _attempt in range(2):
                     try:
-                        if not shipping_context and not reserve_work('ebay_global', 1, 39680, 640, 19840,
-                                                                 auxiliary=work_kind.get() != 'core'):
+                        described = context == 'description'
+                        allowance = ('ebay_description', 1, 3968, 64, 1984) if described else ('ebay_global', 1, 39680, 640, 19840)
+                        if not shipping_context and not reserve_work(*allowance, auxiliary=work_kind.get() != 'core'):
                             self._wide_paused = True
                             self.content_failures.append('eBay global: extra allowance deferred; original RO searches retained')
                             return None
-                        context = 'RO' if shipping_context else 'global'
+                        context = context or ('RO' if shipping_context else 'global')
                         if not hasattr(self, 'coverage_stats'):
                             self.coverage_stats = {'contexts': {'RO': {'attempts': 0, 'raw': 0}, 'global': {'attempts': 0, 'raw': 0}}}
                         self.coverage_stats['contexts'][context]['attempts'] += 1
@@ -188,6 +219,14 @@ class EbayScraper(BaseScraper):
                                 self._wide_paused = True
                                 self.content_failures.append('eBay global: HTTP429; extra pass paused without retry')
                             return None
+                        if described and resp.status_code == 400:
+                            # Optional extra search: a site without it is not a broken eBay.
+                            self.failures.pop()
+                            self.requests_recovered += 1
+                            unsupported = self.coverage_stats['contexts'][context].setdefault('unsupported', [])
+                            unsupported.append(marketplace)
+                            log.warning("eBay %s: description search refused: %s", marketplace, resp.text[:200])
+                            return None
                         if resp.status_code in (400, 409) and "marketplace" in resp.text.lower():
                             log.info(f"eBay {marketplace}: not supported by Browse API — skipping")
                             return None
@@ -206,61 +245,70 @@ class EbayScraper(BaseScraper):
                         self.coverage_stats['contexts'][context]['raw'] += len(items)
 
                         for item in items:
-                            if not isinstance(item, dict):
+                            try:
+                                listing = self._card(item, marketplace, kw, shipping_context, seen_ids)
+                            except (ValueError, TypeError, AttributeError, KeyError, IndexError):
                                 self.content_failures.append(f'eBay {context}: invalid row retained as partial coverage')
                                 continue
-                            ebay_item_id = item.get("itemId", "")
-                            url = item.get("itemWebUrl", "")
-                            if not url or not ebay_item_id:
-                                continue
-                            # Dedup on eBay's itemId — the same item has different URLs per marketplace
-                            unique_id = self._make_id("ebay", ebay_item_id)
-                            if unique_id in seen_ids:
-                                continue
-                            seen_ids.add(unique_id)
-
-                            title = item.get("title", "")
-                            price_obj = item.get("price", {}) or {}
-                            price = f"{price_obj.get('value', '?')} {price_obj.get('currency', '')}".strip()
-                            condition = item.get("condition", "")
-                            loc = item.get("itemLocation", {}) or {}
-                            location = ", ".join(p for p in [loc.get("city", ""), loc.get("country", "")] if p)
-                            description = item.get("shortDescription") or item.get("subtitle") or ""
-                            image_url = ((item.get("image") or {}).get("imageUrl")
-                                         or ((item.get("thumbnailImages") or [{}])[0]).get("imageUrl", ""))
-                            # With contextualLocation=country=RO, shippingOptions are only
-                            # returned when the seller ships to Romania.
-                            ships_to_ro = bool(item.get("shippingOptions")) if shipping_context else None
-
-                            if self._is_excluded(title):
-                                continue
-                            if self._is_excluded_location(location + " " + loc.get("country", "")):
-                                continue
-                            if not self._price_in_range(price):
-                                continue
-                            if not self._year_in_range(f"{title} {description}"):
-                                continue
-
-                            results.append({
-                                "id": unique_id,
-                                "platform": f"eBay ({marketplace})",
-                                "title": title,
-                                "price": price,
-                                "location": location,
-                                "url": url,
-                                "description": description,
-                                "condition": condition,
-                                "seller": str((item.get("seller") or {}).get("username") or ""),
-                                "ships_to_ro": ships_to_ro,
-                                "date_posted": str(item.get("itemCreationDate") or "")[:10],
-                                "relevance_score": self._relevance_score(title, description),
-                                "image_url": image_url,
-                                "_native_photos": [image_url] + [image.get("imageUrl") for image in
-                                    (item.get("additionalImages") or [])[:35] if isinstance(image,dict)],
-                                **(card_hints(title, description, kw) or {'_native_search_query': kw, '_query_identity_unverified': True}),
-                            })
+                            if listing is not None:
+                                results.append(listing)
                         return len(items) >= 50
                     except Exception as e:
                         log.warning(f"eBay {marketplace} '{kw}' error: {e}")
                         return False
         return False
+
+    def _card(self, item, marketplace, kw, shipping_context, seen_ids) -> dict | None:
+        if not isinstance(item, dict):
+            raise ValueError('invalid row')
+        ebay_item_id = item.get("itemId", "")
+        url = item.get("itemWebUrl", "")
+        if not url or not ebay_item_id:
+            return None
+        # Dedup on eBay's itemId — the same item has different URLs per marketplace
+        unique_id = self._make_id("ebay", ebay_item_id)
+        if unique_id in seen_ids:
+            return None
+        seen_ids.add(unique_id)
+
+        title = item.get("title", "")
+        # A pure auction can carry only its current bid.
+        price_obj = item.get("price") or item.get("currentBidPrice") or {}
+        price = f"{price_obj.get('value', '?')} {price_obj.get('currency', '')}".strip()
+        condition = item.get("condition", "")
+        loc = item.get("itemLocation", {}) or {}
+        location = ", ".join(p for p in [loc.get("city", ""), loc.get("country", "")] if p)
+        description = item.get("shortDescription") or item.get("subtitle") or ""
+        image_url = ((item.get("image") or {}).get("imageUrl")
+                     or ((item.get("thumbnailImages") or [{}])[0]).get("imageUrl", ""))
+        # With contextualLocation=country=RO, shippingOptions are only
+        # returned when the seller ships to Romania.
+        ships_to_ro = bool(item.get("shippingOptions")) if shipping_context else None
+
+        if self._is_excluded(title):
+            return None
+        if self._is_excluded_location(location + " " + loc.get("country", "")):
+            return None
+        if not self._price_in_range(price):
+            return None
+        if not self._year_in_range(f"{title} {description}"):
+            return None
+
+        return {
+            "id": unique_id,
+            "platform": f"eBay ({marketplace})",
+            "title": title,
+            "price": price,
+            "location": location,
+            "url": url,
+            "description": description,
+            "condition": condition,
+            "seller": str((item.get("seller") or {}).get("username") or ""),
+            "ships_to_ro": ships_to_ro,
+            "date_posted": str(item.get("itemCreationDate") or "")[:10],
+            "relevance_score": self._relevance_score(title, description),
+            "image_url": image_url,
+            "_native_photos": [image_url] + [image.get("imageUrl") for image in
+                (item.get("additionalImages") or [])[:35] if isinstance(image,dict)],
+            **(card_hints(title, description, kw) or {'_native_search_query': kw, '_query_identity_unverified': True}),
+        }

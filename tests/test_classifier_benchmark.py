@@ -7,6 +7,7 @@ not a measured recall on real listings. Before December 22 the same rows gave
 import unittest
 
 from filters import classify
+from native_candidates import incomplete_pickup_card
 
 VIOLINS = [
     ('Zeta Jazz Fusion JV5 5-string electric violin', "Plays great. I'm selling with a leather jacket pocket gig bag."),
@@ -186,6 +187,41 @@ NOT_WANTED = [
     ('Zeta 5 string violin case only', ''),
 ]
 
+# The maker is named only in the body; the title may list the whole lot.
+HIDDEN_VIOLINS = [
+    ('Electric violin with amp and pedals', 'Selling my Zeta Strados electric violin, comes with a Roland amp and two pedals.'),
+    ('Electric violin, amp, stand', 'Zeta Jazz Fusion 5 string electric violin. Great condition. Amp and stand included.'),
+    ('Electric violin + guitar amp', 'This is a Zeta violin from the 90s with MIDI pickup. Also included a small Fender guitar amp.'),
+    ('5 string electric violin', 'Made by Zeta in Oakland, California. Jean-Luc Ponty model. Plays great, hard case, two bows. Also have a cello for sale separately.'),
+    ('Electric fiddle', 'Zeta Strados. Used with my band, bass player and guitar player loved it.'),
+    ('Violin', 'Zeta electric violin, model JV44, sunburst. No viola.'),
+    ('Electric violin', 'I bought this Zeta violin new in 1996. Also played viola but this has violin strings.'),
+    ('Electric violin and viola', 'Zeta Strados violin and a Yamaha viola, sold together.'),
+    ('Musical instruments', 'Zeta electric violin $900, Fender guitar $400, Boss pedal $50'),
+    ('Violin and guitar for sale', 'Zeta Strados electric violin $1200, Martin guitar $1500.'),
+    ('Moving sale - violin, amp, keyboard', 'Zeta electric violin with case $800, Roland keyboard $300'),
+    ('Rare electric violin', 'Zeta Music Systems. Works with Synthony controller. Includes wah pedal.'),
+    ('Violon électrique', 'Vends violon Zeta Strados avec ampli guitare et pédale.'),
+    ('E-Geige', 'Verkaufe meine Zeta Strados E-Geige, inklusive Verstärker und Gitarrenständer.'),
+    ('Violino elettrico', 'Vendo violino elettrico Zeta con amplificatore per chitarra acustica.'),
+    ('Electric violin w/ pedalboard', 'Zeta violin, pedalboard included'),
+]
+
+# A Zeta mentioned beside another object for sale.
+HIDDEN_OTHERS = [
+    ('Guitar amp', 'Used with my Zeta violin for years'),
+    ('Violin and guitar for sale', 'Yamaha violin and Martin guitar. I also own a Zeta but not selling it.'),
+    ('Electric violin and amp', 'Yamaha silent violin. I am upgrading to a Zeta violin.'),
+    ('Electric violin pedal', 'Great with Zeta violin'),
+    ('Fender guitar', 'Was in band with Zeta violin player'),
+    ('Electric viola', 'Zeta Jazz electric viola'),
+    ('Violin amp', 'AER amp, sounded great with my Zeta violin'),
+    ('Electric violin', 'Stagg electric violin, not as good as a Zeta violin but plays fine.'),
+    ('Electric cello', 'Zeta electric cello, also makes violins'),
+    ('Violin bow', 'Bow I used with my Zeta violin'),
+    ('Violin and guitar effects', 'Pedals good for Zeta violin'),
+]
+
 # Ambiguous without the seller's text; documented so a future change is deliberate.
 KNOWN_MISSES = ("Zeta Strados violin bow case", "Violin Zeta electric for parts? no, works perfectly")
 
@@ -197,14 +233,21 @@ def reason(title, description="", extra=None):
 
 class ClassifierBenchmark(unittest.TestCase):
     def test_complete_violins_are_kept(self):
-        for row in VIOLINS:
+        for row in VIOLINS + HIDDEN_VIOLINS:
             with self.subTest(row[0]):
                 self.assertEqual(reason(*row), "")
 
     def test_other_objects_and_closed_ads_are_refused(self):
-        for row in NOT_WANTED:
+        for row in NOT_WANTED + HIDDEN_OTHERS:
             with self.subTest(row[0]):
                 self.assertNotEqual(reason(*row), "")
+
+    def test_sparse_bundle_card_from_a_zeta_search_reads_its_page_first(self):
+        card = {"title": "Electric violin with amp and pedals", "url": "https://example.com/item/1",
+                "_native_search_query": "zeta violin", "_query_identity_unverified": True}
+        self.assertTrue(incomplete_pickup_card(card, classify(card)))
+        self.assertFalse(incomplete_pickup_card({**card, "title": "Electric violin pedal"}, "noise"))
+        self.assertFalse(incomplete_pickup_card({**card, "_native_search_query": "electric violin"}, "noise"))
 
     def test_fulfilment_and_part_wording_stay_distinct(self):
         self.assertEqual(reason("Zeta Strados violin", "Local pickup only."), "")

@@ -48,6 +48,8 @@ class HiBidScraper(BaseScraper):
     name = "HiBid"
 
     async def search(self) -> list:
+        if not hasattr(self, "failures"):
+            self.reset_health()
         results = []
         seen_ids = set()
 
@@ -65,62 +67,79 @@ class HiBidScraper(BaseScraper):
                         self.failures.append("HiBid GraphQL error")
                         log.warning(f"HiBid '{q}' GraphQL errors: {str(data['errors'])[:200]}")
                         continue
+                    if not isinstance((((data.get("data") or {}).get("lotSearch") or {}).get("pagedResults") or {}).get("results"), list):
+                        self.content_failures.append("HiBid: result list missing")
+                        continue
                     lots = (((data.get("data") or {}).get("lotSearch") or {}).get("pagedResults") or {}).get("results") or []
                     self.fetched += len(lots)
 
+                    invalid = 0
                     for lot in lots:
-                        lot_id = str(lot.get("id") or "")
-                        title = (lot.get("lead") or "").strip()
-                        description = (lot.get("description") or "").strip()
-                        if not lot_id or not title:
+                        try:
+                            item = self._card(lot, q)
+                        except (ValueError, TypeError, AttributeError):
+                            invalid += 1
                             continue
-                        hints = card_hints(title, description, q)
-                        if hints is None:
-                            continue
-                        state = lot.get("lotState") or {}
-                        if state.get("isArchived") or str(state.get("status", "OPEN")).upper() not in ("OPEN", "BIDDING", ""):
-                            continue
-                        unique_id = self._make_id("hibid", lot_id)
-                        if unique_id in seen_ids:
-                            continue
-                        seen_ids.add(unique_id)
-
-                        # bidAmount is a placeholder (123.45) on lots without bids — ignore it
-                        if (state.get("bidCount") or 0) > 0 and state.get("highBid"):
-                            price = f"{state['highBid']} USD (current bid)"
-                        elif state.get("minBid"):
-                            price = f"{state['minBid']} USD (min bid)"
-                        else:
-                            price = "N/A"
-                        auction = lot.get("auction") or {}
-                        house = auction.get("auctioneer") or {}
-                        location = ", ".join(p for p in [house.get("city", ""), house.get("state", ""), house.get("country", "")] if p)
-                        pic = lot.get("featuredPicture") or {}
-                        image_url = pic.get("fullSizeLocation") or pic.get("thumbnailLocation") or ""
-
-                        if self._is_excluded(title):
-                            continue
-                        if not self._year_in_range(title + " " + description):
-                            continue
-
-                        results.append({
-                            **hints,
-                            "id": unique_id,
-                            "auction": True,
-                            "platform": f"HiBid ({house.get('name', 'auction')})"[:60],
-                            "title": title,
-                            "price": price,
-                            "location": location or "USA",
-                            "url": f"https://hibid.com/lot/{lot_id}",
-                            "description": description,
-                            "auction_name": str(auction.get('eventName') or ''),
-                            "auction_date": str(auction.get('eventDateEnd') or '')[:10],
-                            "date_posted": "",
-                            "image_url": image_url,
-                            "relevance_score": self._relevance_score(title, description),
-                        })
+                        if item is not None and item["id"] not in seen_ids:
+                            seen_ids.add(item["id"])
+                            results.append(item)
+                    if invalid:
+                        self.content_failures.append(f"HiBid: {invalid} malformed lots")
                 except Exception as e:
+                    self.content_failures.append(f"HiBid: {type(e).__name__}")
                     log.warning(f"HiBid '{q}' error: {e}")
 
         log.info(f"HiBid: {len(results)} listings found")
         return results
+
+    def _card(self, lot: dict, q: str) -> dict | None:
+        lot_id = str(lot.get("id") or "")
+        title = (lot.get("lead") or "").strip()
+        description = (lot.get("description") or "").strip()
+        if not lot_id or not title:
+            raise ValueError('missing lot identity')
+        hints = card_hints(title, description, q)
+        if hints is None:
+            return None
+        state = lot.get("lotState") or {}
+        if state.get("isArchived") or str(state.get("status", "OPEN")).upper() not in ("OPEN", "BIDDING", ""):
+            return None
+        unique_id = self._make_id("hibid", lot_id)
+
+        # bidAmount is a placeholder (123.45) on lots without bids — ignore it
+        if (state.get("bidCount") or 0) > 0 and state.get("highBid"):
+            price = f"{state['highBid']} USD (current bid)"
+        elif state.get("minBid"):
+            price = f"{state['minBid']} USD (min bid)"
+        else:
+            price = "N/A"
+        auction = lot.get("auction") or {}
+        house = auction.get("auctioneer") or {}
+        location = ", ".join(p for p in [house.get("city", ""), house.get("state", ""), house.get("country", "")] if p)
+        # A Canadian house bids in Canadian dollars.
+        if str(house.get("country") or "").strip().upper() in ("CA", "CAN", "CANADA"):
+            price = price.replace(" USD ", " CAD ")
+        pic = lot.get("featuredPicture") or {}
+        image_url = pic.get("fullSizeLocation") or pic.get("thumbnailLocation") or ""
+
+        if self._is_excluded(title):
+            return None
+        if not self._year_in_range(title + " " + description):
+            return None
+
+        return {
+            **hints,
+            "id": unique_id,
+            "auction": True,
+            "platform": f"HiBid ({house.get('name', 'auction')})"[:60],
+            "title": title,
+            "price": price,
+            "location": location or "USA",
+            "url": f"https://hibid.com/lot/{lot_id}",
+            "description": description,
+            "auction_name": str(auction.get('eventName') or ''),
+            "auction_date": str(auction.get('eventDateEnd') or '')[:10],
+            "date_posted": "",
+            "image_url": image_url,
+            "relevance_score": self._relevance_score(title, description),
+        }

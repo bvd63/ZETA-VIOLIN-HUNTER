@@ -37,6 +37,7 @@ jobs:
       - run: python -m tests.test_craigslist
       - run: python -m tests.test_notifications
       - run: python -m tests.test_classifier_benchmark
+      - run: python -m tests.test_market_coverage
       - run: python -m tests.test_delivery_isolation
       - run: python -m tests.test_listing_feedback
       - run: python -m tests.test_search_reserves

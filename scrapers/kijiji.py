@@ -57,47 +57,19 @@ class KijijiScraper(BaseScraper):
                         self.content_failures.append('Kijiji: pagina de rezultate nu confirmă căutarea cerută')
                     self.fetched += len(listings)
 
+                    invalid = 0
                     for ad in listings:
-                        item_id = str(ad.get("id") or "")
-                        title = (ad.get("title") or "").strip()
-                        description = (ad.get("description") or "").strip()
-                        url = ad.get("url") or ""
-                        if not item_id or not title or not url:
+                        try:
+                            item = self._card(ad, kw)
+                        except (ValueError, TypeError, AttributeError, KeyError):
+                            invalid += 1
                             continue
-                        hints = card_hints(title,description,kw)
-                        if hints is None:
-                            continue
-                        unique_id = self._make_id("kijiji", item_id)
-                        if unique_id in seen_ids:
-                            continue
-                        seen_ids.add(unique_id)
-
-                        price = self._price(ad.get("price") or {})
-                        location = ((ad.get("location") or {}).get("name") or "").strip()
-                        location = ", ".join(p for p in [location, "Canada"] if p)
-                        images = ad.get("imageUrls") or []
-                        image_url = images[0] if images else ""
-
-                        if self._is_excluded(title):
-                            continue
-                        if price != "N/A" and not self._price_in_range(price):
-                            continue
-                        if not self._year_in_range(title + " " + description):
-                            continue
-
-                        results.append({
-                            "id": unique_id,
-                            "platform": "Kijiji",
-                            "title": title,
-                            "price": price,
-                            "location": location,
-                            "url": url if url.startswith("http") else f"https://www.kijiji.ca{url}",
-                            "description": description,
-                            "date_posted": str(ad.get("activationDate") or "")[:10],
-                            "image_url": image_url, "_native_photos": [x for x in images if isinstance(x,str)][:36],
-                            "relevance_score": self._relevance_score(title, description),
-                            **hints,
-                        })
+                        if item is not None and item["id"] not in seen_ids:
+                            seen_ids.add(item["id"])
+                            results.append(item)
+                    if invalid:
+                        report['invalid_rows'] = invalid
+                        self.content_failures.append('Kijiji: malformed listing rows')
                 except Exception as e:
                     report['error'] = type(e).__name__
                     self.content_failures.append('Kijiji: '+type(e).__name__)
@@ -105,6 +77,45 @@ class KijijiScraper(BaseScraper):
 
         log.info(f"Kijiji: {len(results)} listings found")
         return results
+
+    def _card(self, ad: dict, kw: str) -> dict | None:
+        item_id = str(ad.get("id") or "")
+        title = (ad.get("title") or "").strip()
+        description = (ad.get("description") or "").strip()
+        url = ad.get("url") or ""
+        if not item_id or not title or not url:
+            return None
+        hints = card_hints(title,description,kw)
+        if hints is None:
+            return None
+        unique_id = self._make_id("kijiji", item_id)
+
+        price = self._price(ad.get("price") or {})
+        location = ((ad.get("location") or {}).get("name") or "").strip()
+        location = ", ".join(p for p in [location, "Canada"] if p)
+        images = ad.get("imageUrls") or []
+        image_url = images[0] if images else ""
+
+        if self._is_excluded(title):
+            return None
+        if price != "N/A" and not self._price_in_range(price):
+            return None
+        if not self._year_in_range(title + " " + description):
+            return None
+
+        return {
+            "id": unique_id,
+            "platform": "Kijiji",
+            "title": title,
+            "price": price,
+            "location": location,
+            "url": url if url.startswith("http") else f"https://www.kijiji.ca{url}",
+            "description": description,
+            "date_posted": str(ad.get("activationDate") or "")[:10],
+            "image_url": image_url, "_native_photos": [x for x in images if isinstance(x,str)][:36],
+            "relevance_score": self._relevance_score(title, description),
+            **hints,
+        }
 
     @staticmethod
     def _extract(html: str, requested='', report=None) -> list:

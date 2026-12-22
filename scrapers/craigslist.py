@@ -34,7 +34,7 @@ from datetime import date, datetime, timezone
 from bs4 import BeautifulSoup
 from scrapers.base import BaseScraper, BROWSER_UA
 from config import Config
-from filters import has_zeta_signal, has_violin_word, is_zeta_violin, is_other_brand, has_noise, classify
+from filters import has_zeta_signal, has_violin_word, is_zeta_violin, is_other_brand, has_noise, classify, violin_in_bundle
 from liveness import looks_dead
 from discovery_queue import stage, complete
 from craigslist_queries import stage_queries, finish_queries, query_key, pending_count
@@ -237,7 +237,9 @@ class CraigslistScraper(BaseScraper):
                         if item["id"] in seen_ids:
                             continue
                         title = item["title"]
-                        if is_other_brand(title) or has_noise(title):
+                        # 'Electric violin with amp and pedals' names the violin
+                        # beside other gear; only its description names the maker.
+                        if (is_other_brand(title) or has_noise(title)) and not violin_in_bundle(title):
                             continue
                         # A full-text brand query can return 'ESTATE SALE' whose
                         # Zeta is only in its inventory, not in its title.

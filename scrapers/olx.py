@@ -11,7 +11,7 @@ import re
 
 import httpx
 
-from keywords import market_queries
+from keywords import whole_market_queries
 from scrapers.base import BaseScraper, BROWSER_UA
 from native_candidates import card_hints
 
@@ -46,7 +46,7 @@ class OlxScraper(BaseScraper):
             for label, host, country, language in SITES:
                 terms = {}
                 countries[label] = terms
-                for keyword in market_queries(language, broad=True):
+                for keyword in whole_market_queries(language):
                     self.record_discovery_query(f'{label} {keyword!r}')
                     entry = terms[keyword] = {'state': 'attempted'}
                     try:

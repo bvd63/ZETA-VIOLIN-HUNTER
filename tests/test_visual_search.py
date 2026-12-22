@@ -93,6 +93,25 @@ class VisualTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await assess(item,None,self.db))[0],'text_identified')
         self.assertNotIn('_visual_match',self.db.pending()[0])
 
+    async def test_owner_can_ask_for_saved_photo_leads_without_any_alert(self):
+        from telegram_commands import TelegramCommands
+        from visual_search import retain_photo_review
+        lead=dict(self.item,_visual_match={'family':'jazz','photo':self.photos[0],'views':2})
+        retain_photo_review(lead)
+        retain_photo_review(dict(lead,url='https://reverb.com/item/235-guitar',title='Gibson guitar, no violin'))
+        retain_photo_review(dict(lead,url='https://reverb.com/item/236-zeta',title='Zeta Jazz violin'))  # text route owns it
+        commands=TelegramCommands.__new__(TelegramCommands)
+        commands.database_factory=database.Database
+        text=commands._photo_text()
+        self.assertIn(self.url,text)
+        self.assertIn('Jazz / JV',text)
+        self.assertIn('1 potriviri',text)
+        self.assertNotIn('/235',text)
+        self.assertNotIn('/236',text)
+        self.assertEqual(self.db.pending(),[])
+        with patch.object(database.Database,'was_url_alerted',return_value=True):
+            self.assertIn('Nicio potrivire',commands._photo_text())
+
     async def test_reported_instruments_and_cross_brand_violins(self):
         from visual_search import candidate
         for title in ('Jay Turser JTG-2 Violin Shape Electric Guitar',

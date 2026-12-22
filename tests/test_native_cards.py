@@ -40,13 +40,13 @@ async def get_cards(kind, title, query='Zeta', *, description='', event='Music a
         card = {'subject':title, 'body':'', 'urls':{'default':'https://www.subito.it/annunci/item/123456'}}
         state = {'props':{'pageProps':{'initialState':{'items':{'originalList':[card]}}}}}
         response = '<script id="__NEXT_DATA__">' + json.dumps(state) + '</script>'
-        with patch('scrapers.subito.market_queries', return_value=[query]), patch.object(scraper,'make_client',return_value=Client(response)):
+        with patch('scrapers.subito.whole_market_queries', return_value=[query]), patch.object(scraper,'make_client',return_value=Client(response)):
             return scraper, await scraper.search()
     if kind == 'schibsted':
         scraper = SchibstedScraper()
         product = {'@type':'Product','name':title,'description':'','url':'https://www.finn.no/item/123456'}
         response = '<script type="application/ld+json">' + json.dumps({'@type':'ItemList','itemListElement':[{'item':product}]}) + '</script>'
-        with patch('scrapers.schibsted.market_queries',return_value=[query]), \
+        with patch('scrapers.schibsted.whole_market_queries',return_value=[query]), \
              patch('scrapers.schibsted.SITES',[('FINN','https://www.finn.no/search','q','Norway','NOK','no')]), \
              patch.object(scraper,'make_client',return_value=Client(response)):
             return scraper, await scraper.search()

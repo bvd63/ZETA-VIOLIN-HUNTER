@@ -379,7 +379,37 @@ def instrument_sale_title(title: str) -> str:
 NOT_THIS_ZETA_RX = re.compile(
     r"\b(?:not|isn'?t|nicht|kein\w*|pas|non\s+è|no\s+es|unlike|better\s+than|cheaper\s+than|as\s+good\s+as|similar\s+to|"
     r"compar\w+\s+(?:to|with)|compatible\s+with|alternative\s+to|sounds?\s+like|looks?\s+like|(?:used\s+to|also)\s+(?:own|have|had))"
-    r"\s+(?:(?:an?|the|my|une?|eine?|una?)\s+)?(?:zeta|zetta)(?:\s+(?:music|jazz|fusion|strados|violins?|modern|classic))*", re.I)
+    r"\s+(?:(?:an?|the|my|une?|eine?|una?)\s+)?(?:zeta|zetta)(?:\s+(?:music|jazz|fusion|strados|violins?|modern|classic))*|"
+    # Another object that was used beside the writer's own Zeta.
+    r"\b(?:(?:used?|works?|worked|sound(?:s|ed)?|pair(?:s|ed)?|great|good|perfect|ideal)(?:\s+\w+){0,2}?\s+(?:with|on|for)|"
+    r"(?:upgrad|switch|mov|chang)(?:e|ed|ing)\s+(?:up\s+)?to)"
+    r"\s+(?:(?:an?|any|my|your|our|his|her)\s+)?(?:zeta|zetta)(?:\s+(?:music|jazz|fusion|strados|electric|violins?|modern|classic))*", re.I)
+
+BUNDLE_SPLIT_RX = re.compile(r"\s*(?:[,;+&/|]|\s[-–—]\s|\b(?:and|with|plus|et|avec|und|mit|con|met|och|og)\b|\bw/)\s*", re.I)
+
+
+def violin_in_bundle(title: str) -> str:
+    """The part of 'Electric violin with amp and pedals' which names the violin."""
+    named = next((part.strip() for part in BUNDLE_SPLIT_RX.split(title) if has_violin_word(part)
+                  and not has_noise(part) and not is_part_title(part) and not is_other_brand(part)), "")
+    return named if named != title.strip() else ""
+
+
+def bundled_violin(title: str, description: str) -> str:
+    """The violin named beside other gear, when the body proves it is a Zeta.
+
+    'Electric violin with amp and pedals' + 'my Zeta Strados electric violin'
+    sells a Zeta. The amp, guitar or viola in the title is the rest of the lot.
+    """
+    named = violin_in_bundle(title)
+    if not named:
+        return ""
+    for entry in re.split(r"[;\n]|(?<=[.!?])\s+", NOT_THIS_ZETA_RX.sub(" ", description)):
+        for part in BUNDLE_SPLIT_RX.split(entry):
+            if (is_zeta_violin(part) and not has_noise(part) and not is_part_title(part)
+                    and not ACCESSORY_CLAUSE_RX.search(part) and not is_excluded_intent(part)):
+                return named
+    return ""
 
 
 def capriccio_instrument(title, brand):
@@ -765,6 +795,8 @@ def classify(listing: dict) -> str:
         return "noise"
     object_title = instrument_sale_title(title)
     title_conclusive = is_zeta_violin(title, **metadata)
+    bundled = "" if title_conclusive else bundled_violin(object_title, desc)
+    object_title = bundled or object_title
     # Recording liner notes may mention Zeta instruments. The CD category
     # plus an artist-only title identifies the actual object being sold.
     media_path = re.search(r"/(?:cd-s-en-dvd-s|cds?|dvds?|vinyl|records)(?:/|-|$)",
@@ -782,7 +814,7 @@ def classify(listing: dict) -> str:
         return "new_stock"
     inventory_evidence = estate_violin_evidence(title, desc)
     body_for_noise = inventory_evidence or desc
-    body_conclusive = title_conclusive or description_identifies_instrument(f"{title} {body_for_noise}")
+    body_conclusive = title_conclusive or bool(bundled) or description_identifies_instrument(f"{title} {body_for_noise}")
     if (INSTRUMENT_ABSENT_RX.search(desc) or INSTRUMENT_ABSENT_RX.search(title)
             or NOISE_RX.search(title)
             or has_noise(object_title, body_for_noise, body_conclusive, metadata=metadata)):

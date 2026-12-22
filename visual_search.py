@@ -80,6 +80,30 @@ def retain_photo_review(item):
         review.put([item])
 
 
+def saved_reviews(db, limit=10):
+    """Newest unidentified photo leads for the owner's own look; never an alert."""
+    import json
+    from listing_feedback import active_ended, active_holds, offer_key
+    with DiscoveryQueue(REVIEW) as review:
+        rows = review.conn.execute("""SELECT payload,created FROM discovery_queue WHERE namespace=?
+            ORDER BY created DESC,key LIMIT 300""",(REVIEW,)).fetchall()
+    closed = set(active_ended(db.conn)) | set(active_holds(db.conn))
+    found = []
+    for payload, created in rows:
+        try:
+            item = json.loads(payload)
+            url = item['url']
+            if (not public_url(url) or offer_key(url) in closed or source_review_hold(url)
+                    or db.was_url_alerted(url,item.get('auction_end',''))
+                    # The text may have identified it since, or ruled it out.
+                    or classify(item) not in ('non_zeta','brand_conflict')):
+                continue
+        except (ValueError,TypeError,KeyError,AttributeError):
+            continue
+        found.append(dict(item,_review_created=created))
+    return found[:limit], len(found)
+
+
 async def fetch_photo(http, url):
     for _ in range(3):
         if not url.startswith('https://') or not public_url(url) or not await public_dns(url):

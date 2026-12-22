@@ -63,7 +63,7 @@ async def adapter_cards(kind, title, query='Zeta'):
     scraper = OlxScraper()
     card = {'id': '123456', 'title': title, 'description': '',
             'url': 'https://www.olx.pl/d/oferta/violin-ID123456.html'}
-    with patch('scrapers.olx.market_queries', return_value=[query]), \
+    with patch('scrapers.olx.whole_market_queries', return_value=[query]), \
          patch('scrapers.olx.SITES', [('OLX PL', 'www.olx.pl', 'Poland', 'pl')]), \
          patch.object(scraper, 'make_client', return_value=Client({'data': [card]})):
         return scraper, await scraper.search()
@@ -156,7 +156,7 @@ class NativeRecallTests(unittest.IsolatedAsyncioTestCase):
         pages = [Response({'data': [None, offer]}), Response({'data': []}), Response({'message': 'unavailable'})]
         client = Client({})
         client.get = AsyncMock(side_effect=pages)
-        with patch('scrapers.olx.market_queries', return_value=['zeta', 'strados', 'JV5']), \
+        with patch('scrapers.olx.whole_market_queries', return_value=['zeta', 'strados', 'JV5']), \
                 patch('scrapers.olx.SITES', [('OLX PL', 'www.olx.pl', 'Poland', 'pl')]), \
                 patch.object(scraper, 'make_client', return_value=client):
             items = await scraper.search()
@@ -177,7 +177,7 @@ class NativeRecallTests(unittest.IsolatedAsyncioTestCase):
         another = {**first, 'id': 18, 'url': 'https://www.olx.pl/d/oferta/jv5-IDy.html'}
         client = Client({})
         client.get = AsyncMock(side_effect=[Response({'data': [first, another]}), Response({'data': [richer]})])
-        with patch('scrapers.olx.market_queries', return_value=['zeta', 'Jazz Fusion']), \
+        with patch('scrapers.olx.whole_market_queries', return_value=['zeta', 'Jazz Fusion']), \
                 patch('scrapers.olx.SITES', [('OLX PL', 'www.olx.pl', 'Poland', 'pl')]), \
                 patch.object(scraper, 'make_client', return_value=client):
             items = await scraper.search()
@@ -194,7 +194,7 @@ class NativeRecallTests(unittest.IsolatedAsyncioTestCase):
         client = Client({})
         client.get = AsyncMock(side_effect=[httpx.Response(403), redirected])
         scraper = OlxScraper()
-        with patch('scrapers.olx.market_queries', return_value=['zeta']), \
+        with patch('scrapers.olx.whole_market_queries', return_value=['zeta']), \
                 patch('scrapers.olx.SITES', [('OLX PL', 'www.olx.pl', 'Poland', 'pl'),
                                              ('OLX PT', 'www.olx.pt', 'Portugal', 'pt')]), \
                 patch.object(scraper, 'make_client', return_value=client):
