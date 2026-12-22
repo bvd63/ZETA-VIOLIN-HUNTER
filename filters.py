@@ -58,18 +58,21 @@ VIOLIN_RX = _rx([
     "violin", "violins", "fiddle", "fiddles", "e-violin",
     "violino", "violini", "violino elettrico",
     "violon", "violons", "violon électrique", "violon electrique",
-    "violín", "violin", "violines", "violín eléctrico",
+    "violín", "violin", "violines", "violín eléctrico", "violí",
+    # Common German and South Slavic nouns, compounds and seller misspellings.
+    "violine", "violinen", "e-violine", "elektrovioline", "elektrogeige", "violina", "violinu",
+    "voilin", "voilins", "violoin", "viollin", "elviolin", "smuikas", "vijole", "viiul", "fiðla",
     "geige", "geigen", "e-geige", "elektrische geige",
     "viool", "violen", "violijn", "elektrische viool",
     "skrzypce", "skrzypce elektryczne",
     "vioara", "vioară", "viori",
     # Nordic / Slavic / Hungarian / Czech
-    "fiolin", "fiol", "elfiol", "viulu", "sähköviulu", "hegedű", "housle",
-    "цигулка", "скрипка", "электроскрипка", "електроскрипка",
+    "fiolin", "fiol", "elfiol", "viulu", "sähköviulu", "hegedű", "housle", "husle", "hegedu", "skrzypiec",
+    "цигулка", "скрипка", "скрипку", "скрипки", "електрическа цигулка", "электроскрипка", "електроскрипка",
     "βιολί", "βιολι", "keman",
 ])
 VIOLIN_JP = ["バイオリン", "ヴァイオリン", "エレキバイオリン", "エレクトリックバイオリン", "エレクトリックヴァイオリン",
-             "小提琴", "바이올린"]
+             "小提琴", "바이올린", "ไวโอลิน"]
 
 # Instrument configuration is useful when sellers omit its translated name.
 # Accessories still go through the object-of-sale / case / intent checks below.
@@ -90,6 +93,12 @@ NOISE_RX = _rx([
     "replica", "zeta style", "zeta-style", "stile zeta", "style zeta",
     "tipo zeta", "type zeta", "like zeta", "similar to zeta", "inspired by zeta",
 ])
+# In the body of an identified instrument, clothing and luggage words describe
+# straps, bags or other belongings. Only a claimed copy changes the object.
+COPY_RX = _rx(["replica", "zeta style", "zeta-style", "stile zeta", "style zeta", "tipo zeta", "type zeta",
+               "similar to zeta", "inspired by zeta"])
+NOT_A_COPY_RX = re.compile(r"\b(?:not|no|never|non|nicht|kein\w*|pas|isn'?t)\s+(?:(?:an?|the|cheap|some|una?|une|de|eine?)\s+)*"
+                           r"(?:replica|copy)\b", re.I)
 # Object-of-sale words: drop only when they are in the TITLE (or when the
 # title alone does not prove a Zeta violin and the body must be trusted).
 NOISE_OBJECT_RX = _rx([
@@ -195,8 +204,21 @@ INTENT_RX = _rx([
 INTENT_TITLE_RX = _rx([
     "wanted", "iso", "broken", "defective", "not working", "doesn't work", "does not work",
     "gezocht", "gesucht", "suche", "cerco", "recherche", "cherche", "busco",
-    "szukam", "kupię", "kupie", "søges", "søkes", "sökes", "etsitään", "compro", "procuro",
+    "je cherche", "cherchons", "recherchons", "achète", "ricerco", "acquisto", "ankauf", "op zoek naar",
+    "koupím", "kupim", "куплю", "купувам", "cumpăr", "szukam", "kupię", "kupie", "søges", "søkes", "sökes", "etsitään", "compro", "procuro",
 ])
+
+LOOKING_FOR_TITLE_RX = re.compile(
+    r"^\W*(?:i'?m\s+|i\s+am\s+|we'?re\s+)?looking\s+for\b(?!.*\b(?:home|owner|buyer|offers?)\b)", re.I)
+# "Pickup only" is a delivery method far more often than an object. In a title it
+# names the part only when it directly continues the instrument's name.
+COLLECTION_RX = re.compile(r"(?:\b(?:local|store|in[\s-]?person|cash|curbside|free|porch|home)\s+|[-,;:(/|.!–—]\s*)"
+                           r"pick[\s-]?up\s+only\b|^\W*pick[\s-]?up\s+only\s*[-:!–—]", re.I)
+SALE_WORD_RX = re.compile(r"\b(?:selling|for sale|asking|i(?:'?m| am)? sell(?:ing)?)\b|[$€£]\s*\d", re.I)
+BUYER_ADDRESS_RX = re.compile(r"\b(?:if|when|you|anyone|someone|who(?:ever)?|serious(?:ly)?)\b[^.;!?\n]{0,30}\b"
+                              r"(?:want(?:ed)?|looking)\s+to\s+buy\b", re.I)
+OTHER_SALE_RX = re.compile(r"\b(?:guitars?|bass|stand|pedal(?:board)?|amp(?:lifier)?s?|controller|bow|case|strap|cable|"
+                           r"keyboard|piano|drums?|furniture|dog|cat|decor|props?)\s+(?:is\s+|are\s+)?not\s+for\s+sale\b", re.I)
 
 # Sold / ended — title only. "sold as is" is NOT sold, and a mid-sentence
 # "must be sold this week" is not either: only leading/trailing/bracketed SOLD.
@@ -207,6 +229,14 @@ SOLD_RX = re.compile(
     r"|(?:\bsold\s*[!*]+)",
     re.IGNORECASE,
 )
+
+_CLOSED = (r"(?:reserved|sale pending|verkauft|reserviert|vendue?|réservée?|vendut[oa]|riservat[oa]|vendid[oa]|"
+           r"reservad[oa]|verkocht|gereserveerd|sprzedan[eay]|zarezerwowan[eay]|solgt|reservert|reserveret|såld|"
+           r"reserverad|myyty|varattu|eladva|elkelt|prodáno|predané|prodano|rezervirano|vândută?|vanduta?|rezervată?|"
+           r"продан[оа]?|продаден[оа]?|satıldı)")
+CLOSED_TITLE_RX = re.compile(
+    rf"^\W*{_CLOSED}\b(?!\s+(?:wird|werden|avec|sans|con|senza|sin|mit|ohne|met|zonder|with|as|cu|z|s|med)\b)"
+    rf"|\b{_CLOSED}\W*$|[\[(*]\s*{_CLOSED}\s*[\])*]|(?:^|\s)(?:売り切れ|売約済み?|売却済み?)", re.I)
 
 # Other electric-violin brands — title only (descriptions often compare brands).
 OTHER_BRAND_RX = _rx([
@@ -346,6 +376,12 @@ def instrument_sale_title(title: str) -> str:
     return title
 
 
+NOT_THIS_ZETA_RX = re.compile(
+    r"\b(?:not|isn'?t|nicht|kein\w*|pas|non\s+è|no\s+es|unlike|better\s+than|cheaper\s+than|as\s+good\s+as|similar\s+to|"
+    r"compar\w+\s+(?:to|with)|compatible\s+with|alternative\s+to|sounds?\s+like|looks?\s+like|(?:used\s+to|also)\s+(?:own|have|had))"
+    r"\s+(?:(?:an?|the|my|une?|eine?|una?)\s+)?(?:zeta|zetta)(?:\s+(?:music|jazz|fusion|strados|violins?|modern|classic))*", re.I)
+
+
 def capriccio_instrument(title, brand):
     return (str(brand or '').strip().casefold() == 'capriccio'
             or bool(re.search(r'\bcapriccio\s+(?:violin|violon|viool|geige|violino|violín)\b', title, re.I))
@@ -355,6 +391,7 @@ def capriccio_instrument(title, brand):
 def is_zeta_violin(title: str, description: str = "", *, brand: str = "", model: str = "",
                    categories: object = ()) -> bool:
     """Identity evidence may span title, full description and primary product fields."""
+    description = NOT_THIS_ZETA_RX.sub(" ", description)
     text = normalize_identity_text(f"{title} {description} {brand if isinstance(brand, str) else ''} {model if isinstance(model, str) else ''}")
     if capriccio_instrument(title, brand):
         # CV44 is shared by at least two makers. Look for an independently
@@ -470,11 +507,72 @@ def has_noise(title: str, description: str = "", title_conclusive: bool = None,
         return True
     if not description:
         return False
-    if NOISE_RX.search(description) or any(j in description for j in NOISE_JP):
+    body_noise = COPY_RX if title_conclusive else NOISE_RX
+    if body_noise.search(NOT_A_COPY_RX.sub(" ", description)) or any(j in description for j in NOISE_JP):
         return True
     if not title_conclusive and (NOISE_OBJECT_RX.search(description) or OTHER_INSTRUMENT_RX.search(description)):
         return True
     return False
+
+
+_PART = (r"(?:bridges?|pick[\s-]?ups?|preamps?|pre-amps?|manuals?|stands?|chin\s*rests?|shoulder\s*rests?|cables?|strings?|necks?|"
+         r"body|tailpieces?|hangers?|straps?|bows?|jacks?|(?:circuit|preamp|output)\s+boards?|electronics|batter(?:y|ies)|knobs?|pegs?|"
+         r"(?<!\d\s)(?:cordes?|cuerdas|strune)|tuners?|fingerboards?|mutes?|rosin|humidifiers?|covers?|bags?|kabel|steg|bogen|saiten(?:satz)?|ständer|tonabnehmer|"
+         r"schulterstütze|chevalets?|archets?|câbles?|ponticell[oi]|archett[oi]|cav[oi]|puentes?|arcos?|kam|strijkstok|snaren)")
+_PART_TAIL = r"(?:\s+(?:only|systems?|sets?|kits?|parts?|boards?|assembly|replacement|unit|new|used|original|vintage|genuine|rare|black|for sale))*"
+PART_FOR_RX = re.compile(rf"\b{_PART}{_PART_TAIL}(?:\s+(?:zeta|strados|jazz|midi|elettrico))*\s+(?:for|für|fuer|pour|per|para|voor|til|till|för|do|для|за|pentru)\s+(?!sale\b)", re.I)
+PART_END_RX = re.compile(rf"\b((?:(?:midi|piezo|wall|owner'?s)\s+)?{_PART})(?:\s+({_PART}))?{_PART_TAIL}(?:\s+by\s+zeta)?\W*$", re.I)
+
+PART_FIRST_RX = re.compile(rf"\W*(?:zeta\s+)?(?:chin\s*rests?|shoulder\s*rests?|cables?|pegs?|tailpieces?|hangers?)\s+(?:zeta\s+)?violin\W*", re.I)
+
+
+def is_part_title(title: str) -> bool:
+    """'Zeta violin bridge' and 'Kabel für Zeta Geige' sell the part.
+
+    A list ('violin, bow, case'), a connector ('violin with bow') or a complete
+    instrument named before the connector keeps the offer.
+    """
+    part = PART_FOR_RX.search(title)
+    if part and not has_violin_word(title[:part.start()]) and not CASE_BUNDLE_RX.search(title[:part.start()]):
+        return True
+    if PART_FIRST_RX.fullmatch(title):
+        return True
+    part = PART_END_RX.search(title)
+    if not part or CASE_BUNDLE_RX.search(title) or re.search(r"[,/;:|()–—]|\s-\s", title):
+        return False
+    before = title[:part.start()].rstrip()
+    violin = [m for m in VIOLIN_RX.finditer(before)]
+    if not violin:
+        # 'Zeta preamp', 'Zeta Strados bridge': brand and part, no instrument.
+        rest = MODEL_NAME_RX.sub(" ", STRADOS_RX.sub(" ", ZETA_BRAND_RX.sub(" ", before)))
+        return has_zeta_brand(before) and not re.sub(r"\b(?:jazz|original|vintage|used|genuine|old|rare|electric|the)\b|\W", "", rest, flags=re.I)
+    if before[violin[-1].end():].strip():
+        return False
+    # 'violin bow case' lists what is included; 'bridge pickup' is one part.
+    first, second = part.group(1), part.group(2)
+    return not (second and re.fullmatch(r"bows?|strings?|stands?|straps?", first.strip(), re.I)
+                and not re.fullmatch(r"stands?|hangers?", second, re.I))
+
+
+def instrument_price(price: object) -> bool:
+    """No case or part of these instruments trades near USD 700."""
+    from price_tracker import parse_price_usd
+    amount, _ = parse_price_usd(str(price or ""))
+    return bool(amount and amount >= 700)
+
+
+def part_offer(title: str, description: str, price: object) -> bool:
+    """Part titles are refused unless the price or the seller's text says violin."""
+    if not is_part_title(title):
+        return False
+    if instrument_price(price):
+        return False
+    clauses = [part for entry in re.split(r"[.,;\n]", description) for part in (entry, CASE_BUNDLE_RX.split(entry, maxsplit=1)[0])]
+    for clause in clauses:
+        if (is_zeta_violin(clause) and not ACCESSORY_CLAUSE_RX.search(clause) and not is_part_title(clause)
+                and not re.search(r"\b(?:for(?!\s+sale)|fits?|from|für|pour|per|para|voor|compatible)\b", clause, re.I)):
+            return False
+    return True
 
 
 def is_standalone_case(title: str, metadata: dict = None) -> bool:
@@ -488,7 +586,7 @@ def is_standalone_case(title: str, metadata: dict = None) -> bool:
         instrument = before[:bundle.start()].strip()
         if instrument and (is_zeta_violin(instrument, **(metadata or {})) or has_violin_word(instrument)):
             return False
-    if before.strip() and is_zeta_violin(before, **(metadata or {})) and re.match(r"\s+(?:included|inclus|inclusa|incluso)\b", after, re.I):
+    if before.strip() and is_zeta_violin(before, **(metadata or {})) and re.match(r"(?:\s*(?:,|&|\+|\band\b)\s*(?:\w+\s+){0,2}\w+){0,3}\s+(?:included|inclus|inclusa|incluso|inklusive|inbegrepen)\b", after, re.I):
         return False
     if case.group() == '케이스' and KOREAN_CASE_INCLUDED_RX.match(after):
         if is_zeta_violin(before, **(metadata or {})) or is_zeta_violin(after, **(metadata or {})):
@@ -542,8 +640,9 @@ def is_editorial_url(url: str) -> bool:
 
 
 def is_excluded_intent(title: str, description: str = "", title_conclusive: bool = None) -> bool:
+    title = COLLECTION_RX.sub(" ", title)
     if (INTENT_RX.search(title) or INTENT_TITLE_RX.search(title) or KOREAN_BUY_INTENT_RX.search(title)
-            or KOREAN_ACCESSORY_ONLY_SALE_RX.search(title)):
+            or KOREAN_ACCESSORY_ONLY_SALE_RX.search(title) or LOOKING_FOR_TITLE_RX.search(title)):
         return True
     if title_conclusive is None:
         title_conclusive = is_zeta_violin(title)
@@ -553,8 +652,14 @@ def is_excluded_intent(title: str, description: str = "", title_conclusive: bool
         # sale. Explicit 'case only' / 'violin not for sale' must still reject.
         body = re.sub(r"\b(?:case|bow|gig\s+bag|cover|bag)\s+only\s+(?:has|have|needs?|shows?|looks?)\b",
                       "included accessory condition", body, flags=re.I)
-        body = re.sub(r"\b(?:stand|pedal|amplifier|amp|controller)\s+(?:is\s+)?not\s+for\s+sale\b",
-                      "accessory unavailable", body, flags=re.I)
+        body = OTHER_SALE_RX.sub("accessory unavailable", body)
+        body = re.sub(r"\bpick[\s-]?up\s+only\b", "collection", body, flags=re.I)
+        body = re.sub(r"\bnot\s+(?:just\s+)?for\s+parts\b", "complete", body, flags=re.I)
+        body = re.sub(r"\bnot\s+for\s+sale\s+separately\b", "sold together", body, flags=re.I)
+        body = BUYER_ADDRESS_RX.sub("buyer", body)
+        if SALE_WORD_RX.search(body):
+            # The seller may also be shopping for something else.
+            body = re.sub(r"\b(?:wtb|want(?:ed)?\s+to\s+buy|looking\s+to\s+buy|in\s+search\s+of)\b", "other interest", body, flags=re.I)
     if body and (INTENT_RX.search(body) or KOREAN_ACCESSORY_ONLY_SALE_RX.search(body)):
         return True
     if description and not title_conclusive and INTENT_TITLE_RX.search(description):
@@ -567,7 +672,7 @@ def is_other_brand(title: str) -> bool:
 
 
 def is_sold_or_ended(title: str) -> bool:
-    return bool(SOLD_RX.search(title) or KOREAN_SOLD_TITLE_RX.search(title))
+    return bool(SOLD_RX.search(title) or CLOSED_TITLE_RX.search(title) or KOREAN_SOLD_TITLE_RX.search(title))
 
 
 def is_new_stock(listing: dict, condition_mode: str, excluded_sellers: list) -> bool:
@@ -634,7 +739,7 @@ def other_instrument_title(title):
     head = re.split(r"\b(?:with|incl(?:udes|uding)?|avec|met|mit|compatible with|used with)\b|\s[+]\s",
                     offered, maxsplit=1, flags=re.I)[0]
     return bool(WRONG_INSTRUMENT_RX.search(head) or re.search(
-        r"\b(?:electric viola|viola elettrica|viola eléctrica|alto électrique)\b", head, re.I))
+        r"\b(?:electric viola|viola elettrica|viola eléctrica|alto électrique|violon[\s-]+alto|alto\s+zeta|zeta\s+alto)\b", head, re.I))
 
 
 def classify(listing: dict) -> str:
@@ -684,6 +789,8 @@ def classify(listing: dict) -> str:
         return "noise"
     if is_excluded_intent(title, desc, body_conclusive):
         return "intent"
+    if part_offer(title, desc, listing.get("price")):
+        return "noise"
     if is_sold_or_ended(title):
         return "sold"
     if (not title_conclusive and re.search(r"\b(?:estate|garage|yard|moving|rummage)\s+sales?\b", title, re.I)

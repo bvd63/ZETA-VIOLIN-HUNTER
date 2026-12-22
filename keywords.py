@@ -173,7 +173,7 @@ BASE_WEB_KEYWORDS = [
     'Zeta violin (' + ' OR '.join(f'"{v}"' for v in STRING_VARIANTS[9:]) + ')',
 ]
 ADDITIONAL_WEB_KEYWORDS = [
-    'Zeta 小提琴 OR Zeta 바이올린 OR Zeta βιολί OR Zeta keman OR 제타 바이올린 OR 제타 전자바이올린',
+    'Zeta 小提琴 OR Zeta 바이올린 OR Zeta βιολί OR Zeta keman OR 제타 바이올린 OR 제타 전자바이올린 OR Zeta Violine OR Zeta violina',
     'Zeta JLP OR Zeta JLP4 OR Zeta JLP5 OR Zeta sunburst OR Zeta "tobacco burst" OR Zeta "JLP Burst"',
 ]
 WEB_KEYWORDS = BASE_WEB_KEYWORDS + ADDITIONAL_WEB_KEYWORDS

@@ -10,6 +10,7 @@ from pathlib import Path
 def main():
     checks = (
         ("tests.test_filters", []),
+        ("tests.test_classifier_benchmark", []),
         ("tests.test_visual_search", []),
         ("tests.test_trackers", []),
         ("tests.test_dedup", []),
